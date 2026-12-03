@@ -1,0 +1,80 @@
+// Describes how the market behaved in one recorded pair. It measures no speed.
+//   measure data/<start time>/<PAIR>
+#include <cinttypes>
+#include <cstdio>
+#include <string>
+
+#include "market_stats.hpp"
+#include "orderbook/map_book.hpp"
+#include "orderbook/replay.hpp"
+
+namespace {
+
+using namespace orderbook;
+
+double percent(std::size_t part, std::size_t whole) {
+  return whole == 0 ? 0 : 100.0 * static_cast<double>(part) / static_cast<double>(whole);
+}
+
+void print(const char* name, const Counts& counts) {
+  std::printf("  %-18s p50 %" PRId64 "  p90 %" PRId64 "  p99 %" PRId64 "  max %" PRId64 "\n", name,
+              counts.percentile(50), counts.percentile(90), counts.percentile(99),
+              counts.percentile(100));
+}
+
+void print(const char* name, const SideStats& side) {
+  const std::size_t total = side.added + side.changed + side.deleted + side.deleted_missing;
+  std::printf("%s: %zu level changes\n", name, total);
+  std::printf("  added %.1f%%  changed %.1f%%  deleted %.1f%%  deleted but missing %.1f%%\n",
+              percent(side.added, total), percent(side.changed, total),
+              percent(side.deleted, total), percent(side.deleted_missing, total));
+  std::printf("  new best price %.1f%%\n", percent(side.new_best, total));
+  std::printf("  deleted but missing, better than the best %.1f%%\n",
+              percent(side.missing_better, total));
+  std::printf("  levels better than it: none %.1f%%  <10 %.1f%%  <100 %.1f%%  <1000 %.1f%%\n",
+              side.levels_away.percent_below(1), side.levels_away.percent_below(10),
+              side.levels_away.percent_below(100), side.levels_away.percent_below(1000));
+  print("levels away", side.levels_away);
+  print("ticks away", side.ticks_away);
+  std::printf("  depth              min %" PRId64 "  p50 %" PRId64 "  max %" PRId64 "\n",
+              side.depth.percentile(0), side.depth.percentile(50), side.depth.percentile(100));
+}
+
+int run(const char* folder) {
+  RawRecording raw;
+  Recording recording;
+  Price tick = 0;
+  auto error = read_recording(folder, raw);
+  if (!error) error = decode_recording(JsonDecoder{}, raw, recording);
+  if (!error) error = read_tick_size(folder, tick);
+  if (error) {
+    std::printf("error: %s\n", error->c_str());
+    return 1;
+  }
+
+  MapBook book;
+  MarketStats stats(tick);
+  const ReplayResult result = replay(recording, book, stats);
+  if (result.status != ReplayStatus::Finished) {
+    std::printf("error: the replay stopped early, run the replay tool for details\n");
+    return 1;
+  }
+  std::printf("messages applied: %zu\n", result.applied);
+  std::printf("levels per message   p50 %" PRId64 "  p99 %" PRId64 "  max %" PRId64 "\n",
+              stats.levels_per_message.percentile(50), stats.levels_per_message.percentile(99),
+              stats.levels_per_message.percentile(100));
+  print("bids", stats.bids);
+  print("asks", stats.asks);
+  std::printf("prices off the tick: %zu\n", stats.off_tick);
+  return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc != 2) {
+    std::printf("usage: measure <folder of one recorded pair>\n");
+    return 2;
+  }
+  return run(argv[1]);
+}

@@ -27,6 +27,30 @@ ctest --preset gcc-release
 Other presets: `gcc-debug-san`, `clang-release`, `clang-debug-san`. The `san`
 ones run the tests under ASan and UBSan.
 
+## Record and replay real data
+
+Needs [uv](https://docs.astral.sh/uv/) for recording only. It installs the one Python
+library from a lock file with hashes. No API key is used. Raw recordings stay in `data/`,
+which git ignores.
+
+```bash
+uv run --locked --script tools/record.py --seconds 1800 BTCUSDT LTCBTC
+```
+
+It prints the folder it records to. Replay one pair and check it against later snapshots,
+then describe how the market moved:
+
+```bash
+build/gcc-release/replay data/<start time>/BTCUSDT
+build/gcc-release/measure data/<start time>/BTCUSDT
+```
+
+No real data is in the repo. The tests use a made-up recording, written by:
+
+```bash
+python3 tools/make_sample.py tests/sample_recording
+```
+
 ## Run the benchmarks
 
 TODO
@@ -51,7 +75,7 @@ TODO
 - A snapshot holds at most 7500 levels per side. Binance: "you won't learn the quantities for
   the levels outside of the initial snapshot unless they change."
 - Only raw streams are read, not combined streams (`{"stream":...,"data":...}`).
-- Update ids are decoded but not checked yet.
+- Replay stops at a gap. Reconnecting and resyncing come with the live client.
 
 ## With more time
 
@@ -66,6 +90,9 @@ TODO
 - [Binance spot API docs](https://developers.binance.com/docs/binance-spot-api-docs): diff-depth
   stream, "How to manage a local order book correctly", and REST "Order book". Read in
   [their GitHub copy](https://github.com/binance/binance-spot-api-docs/tree/95ee7ad7cb206007aa11ff0326258ae2c2315cd8).
+- [websockets 15.0.1](https://github.com/python-websockets/websockets/releases/tag/15.0.1): the
+  recorder's connection. Not needed to build or test.
+- Binance public market data (source of the measured numbers): recorded for the measurements, not included in this repo.
 
 ## Time spent
 

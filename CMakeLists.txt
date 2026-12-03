@@ -36,9 +36,14 @@ FetchContent_Declare(nlohmann_json
 )
 FetchContent_MakeAvailable(nlohmann_json)
 
-add_library(orderbook src/decimal.cpp src/json_decoder.cpp)
+add_library(orderbook src/decimal.cpp src/json_decoder.cpp src/recording.cpp)
 target_include_directories(orderbook PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(orderbook PRIVATE orderbook_warnings nlohmann_json::nlohmann_json)
+
+foreach(tool replay measure)
+  add_executable(${tool} tools/${tool}.cpp)
+  target_link_libraries(${tool} PRIVATE orderbook orderbook_warnings)
+endforeach()
 
 include(CTest)
 if(BUILD_TESTING)

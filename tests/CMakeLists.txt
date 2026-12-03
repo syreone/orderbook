@@ -16,7 +16,12 @@ add_executable(orderbook_tests
   decimal_test.cpp
   decoder_test.cpp
   random_test.cpp
+  replay_test.cpp
   sample_test.cpp
+  sequencer_test.cpp
 )
 target_link_libraries(orderbook_tests PRIVATE orderbook orderbook_warnings GTest::gtest_main)
+target_include_directories(orderbook_tests PRIVATE ${PROJECT_SOURCE_DIR}/tools)
+target_compile_definitions(orderbook_tests PRIVATE
+  SAMPLE_RECORDING="${CMAKE_CURRENT_SOURCE_DIR}/sample_recording")
 gtest_discover_tests(orderbook_tests)
