@@ -13,7 +13,8 @@
       "inherits": "base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG"
+        "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
+        "ORDERBOOK_BENCH": "ON"
       }
     },
     {
@@ -29,6 +30,11 @@
       "name": "gcc-release",
       "inherits": "release",
       "cacheVariables": { "CMAKE_CXX_COMPILER": "g++" }
+    },
+    {
+      "name": "gcc-native",
+      "inherits": "gcc-release",
+      "cacheVariables": { "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG -march=native" }
     },
     {
       "name": "gcc-debug-san",
@@ -48,6 +54,7 @@
   ],
   "buildPresets": [
     { "name": "gcc-release", "configurePreset": "gcc-release" },
+    { "name": "gcc-native", "configurePreset": "gcc-native" },
     { "name": "gcc-debug-san", "configurePreset": "gcc-debug-san" },
     { "name": "clang-release", "configurePreset": "clang-release" },
     { "name": "clang-debug-san", "configurePreset": "clang-debug-san" }
@@ -60,6 +67,7 @@
       "execution": { "noTestsAction": "error" }
     },
     { "name": "gcc-release", "inherits": "test-base", "configurePreset": "gcc-release" },
+    { "name": "gcc-native", "inherits": "test-base", "configurePreset": "gcc-native" },
     { "name": "gcc-debug-san", "inherits": "test-base", "configurePreset": "gcc-debug-san" },
     { "name": "clang-release", "inherits": "test-base", "configurePreset": "clang-release" },
     { "name": "clang-debug-san", "inherits": "test-base", "configurePreset": "clang-debug-san" }

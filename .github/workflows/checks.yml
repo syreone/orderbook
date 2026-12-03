@@ -1,7 +1,7 @@
 name: checks
 
 # Runs on every pull request and every push to main.
-# Benchmarks are left out on purpose: shared runners are too noisy to measure on.
+# Benchmarks only get a short smoke run in ctest: shared runners are too noisy to measure on.
 on:
   pull_request:
   push:
@@ -55,7 +55,7 @@ jobs:
 
       # Headers are checked through the .cpp files that include them.
       - name: clang-tidy
-        run: git ls-files -z '*.cpp' | xargs -0 clang-tidy-21 -p build/clang-release --quiet
+        run: git ls-files -z '*.cpp' | xargs -0 -n1 -P"$(nproc)" clang-tidy-21 -p build/clang-release --quiet
 
   secrets:
     name: gitleaks

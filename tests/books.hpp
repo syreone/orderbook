@@ -11,6 +11,7 @@ namespace orderbook::test {
 
 // Every book has to pass all the typed tests. The 64-tick ladder is there because the tests'
 // prices fit in the default window: the small one has to move and use its fallback all the time.
-using Books = ::testing::Types<MapBook, PoolMapBook, VectorBook, LadderBook<>, LadderBook<6>>;
+using Books = ::testing::Types<MapBook, PoolMapBook, VectorBook, VectorFrontBook, LadderBook<>,
+                               LadderBook<6>>;
 
 }  // namespace orderbook::test

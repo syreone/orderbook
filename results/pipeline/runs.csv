@@ -1,0 +1,11 @@
+order,repeat,suite,build,pair,book,param,cooled_s,temperature_c,throttles,mhz_median,sibling_busy_percent
+1,1,pipeline,gcc-release,LTCBTC,ladder18,pipeline,0.0,44.0,0,722,0.0
+2,1,pipeline,gcc-release,BTCUSDT,ladder18,pipeline,0.0,43.0,0,4839,0.0
+1,2,pipeline,gcc-release,LTCBTC,ladder18,pipeline,0.0,49.0,0,400,0.0
+2,2,pipeline,gcc-release,BTCUSDT,ladder18,pipeline,0.0,47.0,0,4900,0.0
+1,3,pipeline,gcc-release,LTCBTC,ladder18,pipeline,0.0,47.0,0,399,4.8
+2,3,pipeline,gcc-release,BTCUSDT,ladder18,pipeline,0.0,46.0,0,4885,0.0
+1,4,pipeline,gcc-release,BTCUSDT,ladder18,pipeline,0.0,50.0,0,4900,0.0
+2,4,pipeline,gcc-release,LTCBTC,ladder18,pipeline,0.0,50.0,0,400,4.8
+1,5,pipeline,gcc-release,BTCUSDT,ladder18,pipeline,0.0,47.0,0,4900,1.1
+2,5,pipeline,gcc-release,LTCBTC,ladder18,pipeline,0.0,51.0,0,400,0.0

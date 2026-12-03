@@ -200,8 +200,8 @@ class LadderSide {
   std::vector<KeyLevel> moving_;  // kept between recentres, so its memory is used again
 };
 
-// WindowBits 16 is 65,536 ticks per side. See docs/decisions.md, decision 12.
-template <int WindowBits = 16>
+// WindowBits 18 is 262,144 ticks per side. See docs/decisions.md, decision 17.
+template <int WindowBits = 18>
 class LadderBook {
  public:
   // A snapshot is the whole known book, so the old levels are dropped.

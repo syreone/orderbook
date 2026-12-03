@@ -1,0 +1,4 @@
+# The path analyzer took 70% of the lint time here, and almost all of it went into the test
+# macros. Tests run under ASan and UBSan instead. src, tools and bench keep the analyzer.
+InheritParentConfig: true
+Checks: "-clang-analyzer-*"

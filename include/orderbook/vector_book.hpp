@@ -9,13 +9,14 @@
 
 namespace orderbook {
 
-// One sorted vector per side, with the best price at the back.
-class VectorBook {
+// One sorted vector per side.
+template <bool BestAtBack>
+class BasicVectorBook {
  public:
   // A snapshot is the whole known book, so the old levels are dropped.
   void apply(const DepthSnapshot& snapshot) {
-    bids_.assign<BidKey>(snapshot.bids);
-    asks_.assign<AskKey>(snapshot.asks);
+    bids_.template assign<BidKey>(snapshot.bids);
+    asks_.template assign<AskKey>(snapshot.asks);
   }
 
   void apply(const DepthUpdate& update) {
@@ -42,16 +43,22 @@ class VectorBook {
   }
 
  private:
+  using Side = BasicVectorSide<BestAtBack>;
+
   template <class Keys>
-  static std::optional<Level> best(const VectorSide& side) {
+  static std::optional<Level> best(const Side& side) {
     if (side.empty()) return std::nullopt;
     return Level{Keys::price(side.best().key), side.best().quantity};
   }
 
-  VectorSide bids_;
-  VectorSide asks_;
+  Side bids_;
+  Side asks_;
 };
 
+using VectorBook = BasicVectorBook<true>;
+using VectorFrontBook = BasicVectorBook<false>;  // for the benchmarks only
+
 static_assert(Book<VectorBook>);
+static_assert(Book<VectorFrontBook>);
 
 }  // namespace orderbook

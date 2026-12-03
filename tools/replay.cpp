@@ -12,6 +12,7 @@
 #include "orderbook/ladder_book.hpp"
 #include "orderbook/map_book.hpp"
 #include "orderbook/pool_map_book.hpp"
+#include "orderbook/simdjson_decoder.hpp"
 #include "orderbook/vector_book.hpp"
 
 namespace {
@@ -107,7 +108,7 @@ int run(const char* folder) {
   SymbolSpec spec;
   auto error = read_recording(folder, raw);
   if (!error) error = read_symbol_spec(folder, spec);
-  if (!error) error = decode_recording(JsonDecoder(spec), raw, recording);
+  if (!error) error = decode_recording(SimdjsonDecoder(spec), raw, recording);
   if (error) {
     std::printf("error: %s\n", error->c_str());
     return 1;

@@ -193,7 +193,7 @@ EOF
   moves every better level. LadderBook finds a level without searching, but needs a window and a fallback.
 - **The vector and the ladder share code for both sides:** a "key" is a price turned so that smaller is better.
 
-## 12. The ladder has 65,536 ticks per side
+## 12. The ladder has 65,536 ticks per side (replaced by decision 17)
 
 - **Options:** windows from 1,024 to 262,144 ticks.
 - **Numbers:** BTCUSDT, bids / asks (`build/gcc-release/measure data/20261203T121213Z/BTCUSDT`).
@@ -209,7 +209,9 @@ EOF
 | 262,144 | 95.8% / 99.0% | 7 / 6 | 4 MiB |
 
 - LTCBTC has all its updates inside and no recentres, for every size above.
-- **Choice:** 65,536. Levels outside it go to a sorted vector, the same one VectorBook uses.
+- **Changed later:** decision 17 makes it 262,144 (window 18), from timings. The command above now also
+  prints two bigger windows.
+- **Choice at that time:** 65,536. Levels outside it go to a sorted vector, the same one VectorBook uses.
 - **Reason:** doubling it costs 1 MiB and gains 1.0 point on bids and 0.8 on asks. It is a template parameter,
   so 3b can time other sizes. This table doesn't show that 65,536 is the fastest.
 - **Cost:** 1 MiB for any pair, plus about 16 KiB for the bitmap. LTCBTC's 1,717 levels would need about 27 KiB
@@ -229,13 +231,224 @@ EOF
 | | MapBook | PoolMapBook | VectorBook | LadderBook |
 |---|---|---|---|---|
 | 12,000 quantity changes | 0 | 0 | 0 | 0 |
-| 1000 new levels | 1000 | 0 | 1 | 1 |
+| 1000 new levels | 1000 | 0 | 1 | 0 |
 | Deleting them | 0 | 0 | 0 | 0 |
 | Adding them again | 1000 | 0 | 0 | 0 |
-| Loading the snapshot | 4000 | 9 | 4 | 4 |
+| Loading the snapshot | 4000 | 9 | 2 | 2 |
 
 - **Choice:** the test requires 0 for quantity changes and for deleting a missing level. The rest is a report.
 - **Reason:** all memory comes from `new`, including the pool's, so nothing is missed.
 - **Careful with the 0 for PoolMapBook:** its pool had spare room left from loading the snapshot.
   It takes memory in large chunks, so a bigger burst of new levels would allocate too.
-  The 1 of the vector and the ladder is a vector growing.
+  The 1 of the vector is the vector growing.
+- **Updated in PR 3b:** the ladder is now window 18, and loading no longer sorts (decision 16). An empty ladder
+  also allocates 6 times.
+
+## 14. How the benchmarks are run
+
+- **Command for every number in decisions 15 to 18, unless another one is given:**
+
+```bash
+cmake --preset gcc-release && cmake --build --preset gcc-release
+cmake --preset gcc-native && cmake --build --preset gcc-native
+python3 bench/run_all.py data/20261203T121213Z
+```
+
+- **Results:** [results/](../results). `summary.csv` has the median, lowest and highest of 5 rounds. "[low-high]" below
+  means the lowest and highest round. `machine.txt` has the machine, flags and commit (dce3f83). The raw values
+  are in `raw.csv.gz`.
+- **Machine:** Intel i7-13620H laptop, CPUs 0-11 are fast cores, GCC 15.2.0, `-O3 -DNDEBUG`, governor
+  `performance`. Runs are pinned to CPU 4. Its sibling, CPU 5, was kept free but could not be blocked.
+- **Order:** all runs of a round are shuffled with a fixed seed, so a slowdown does not always hit the same book.
+- **Names:** in the results "ladder" is window 16 and "ladder18" is window 18.
+- **Checks:** in every round, all books must end with the same levels, or the script stops.
+- **Plain -O3 is reported.** `-march=native` gave the books no clear gain (ladder 22.6 against 22.8 ns per change on
+  BTCUSDT). With simdjson it was slightly slower on LTCBTC (0.215 [0.209-0.221] against 0.201 [0.193-0.205] µs).
+
+**What was not perfect:**
+
+- **Heat.** Each run started near 65 °C or cooler (one at 66), but half of the 1005 runs still slowed down for moments.
+  Typical round speed stayed within 2% of normal. We can't prove that every book was hit alike.
+- **CPU 5** was more than 10% busy in 14 of 1005 runs. Leaving them out moved 4 of the main medians by more than 5%.
+  One of them is the ladder 18 p99.9 on BTCUSDT (13.2 to 12.0 µs). No ranking changed.
+- **p99.9 is noisy**, most of all with empty caches, where it rests on about one message of 1,000.
+  We don't rank books on it there.
+- **The timer** costs 11 to 12 ns per sample and is not subtracted. It matters only for LTCBTC.
+- **One 30-minute recording** of two pairs. The books run one at a time and, except in the empty-cache test, stay in cache.
+- **The 100k-level books are made up.** Only their update positions are drawn from real data.
+
+## 15. The ladder is the default book
+
+- **Options:** MapBook, PoolMapBook, VectorBook, LadderBook.
+- **Rule, fixed before the run:** best BTCUSDT p50 and p99.9 (or within the spread of the best), not clearly bad on LTCBTC
+  or with empty caches, then less memory, then simpler code.
+- **Numbers** (the ladder here is window 16):
+
+| | Map | PoolMap | Vector | Ladder |
+|---|---|---|---|---|
+| BTCUSDT p50 per message, µs | 7.2 [7.1-9.4] | 8.8 [8.2-9.0] | 7.0 [6.9-7.1] | **2.6** [2.5-3.2] |
+| BTCUSDT p99, µs | 29.9 | 35.8 | 32.9 | **15.9** |
+| BTCUSDT p99.9, µs | 44 [42-60] | 54 [45-102] | 58 [54-65] | **32** [31-44] |
+| BTCUSDT, ns per level change | 60 | 71 | 61 | **23** |
+| LTCBTC p50 per message, ns | 39 | 40 | 35 | **21** |
+| LTCBTC p99.9, ns | 385 | 397 | 221 | **78** |
+| LTCBTC, ns per level change | 18.3 | 17.5 | 13.7 | **6.2** |
+| Empty caches, BTCUSDT p50, µs | 26.9 | 20.0 | 14.3 | **8.5** |
+| Empty caches, LTCBTC p50, ns | 924 | 777 | 261 | **207** |
+| Bytes per level, BTCUSDT | 64 | 67 | **22** | 94 |
+| Peak book memory, BTCUSDT, MB | 0.96 | 0.99 | **0.40** | 1.48 |
+| Process growth (VmHWM), BTCUSDT, KiB | **632** | 1112 | 648 | 1652 |
+| Allocations per 1M changes, BTCUSDT | 361,589 | 0.4 | 0.8 | 8 |
+| Allocations, burst of 100k new levels | 100,000 | 8 | 5 | 4 |
+
+VmHWM depends on memory that the program had already freed, so it is a rough number. The counted bytes are exact.
+
+| Made-up books, ns per change | Map | PoolMap | Vector | Ladder |
+|---|---|---|---|---|
+| BTCUSDT pattern, 100 levels per side | 44 | 53 | 39 | **6.6** |
+| 1,000 | 52 | 60 | 44 | **6.9** |
+| 10,000 | 57 | 72 | 64 | **26** |
+| 100,000 | 65 | 77 | 70 | **26** |
+| LTCBTC pattern, 100 levels per side | 17 | 17 | 18 | **5.6** |
+| 100,000 | 38 | 29 | 25 | **5.7** |
+
+| One operation, 10,000 levels, ns | Map | PoolMap | Vector | Ladder | Vector, best in front |
+|---|---|---|---|---|---|
+| Read both best prices | 0.82 | **0.57** | 0.82 | 0.74 | 0.82 |
+| Change the best level | 7.2 | 7.7 | 9.8 | **4.8** | 7.6 |
+| Add and delete, 1 better level | 32 | 42 | 22 | **16** | 3300 |
+| 50 better levels | 36 | 43 | 35 | **16** | 3279 |
+| 7000 better levels | **37** | 46 | 2124 | 1869 | 579 |
+
+| perf, per level change, BTCUSDT | Map | PoolMap | Vector | Ladder 16 | Ladder 18 |
+|---|---|---|---|---|---|
+| Cycles | 292 | 336 | 284 | 110 | **47** |
+| Instructions | 249 | 361 | 471 | 177 | **74** |
+| Wrong branch guesses | 6.2 | 7.0 | 4.3 | 1.1 | **0.9** |
+| L1 data cache misses | 3.5 | **2.1** | 21.4 | 16.8 | **2.1** |
+| L2 misses | 0.93 | 0.75 | **0.55** | 0.78 | 0.81 |
+
+- **Choice:** LadderBook. It is the only one that passes the first step, and it is best or tied for best on LTCBTC and with
+  empty caches.
+- **Why the ladder wins:** it finds a level without searching. So it guesses far fewer branches wrongly.
+- **Where it is weak:** levels outside its window are in a sorted vector. Changing one moves others in memory
+  (decision 17). With 10,000 levels its p99.9 was 18.7 µs against 15.1 for the map, but the ranges overlap.
+  At depth 7000 the map is far faster. It also uses the most memory.
+- **Why the vector is not better than the map on BTCUSDT:** it moves 183 levels per change on average
+  (`build/gcc-release/measure data/20261203T121213Z/BTCUSDT`). On LTCBTC it moves almost none and wins.
+- **Why the best price is at the back of the vector:** with it in front, 4,384 levels move per change instead of 183,
+  and BTCUSDT takes 865 ns per change instead of 61. LTCBTC: 17.4 against 13.7.
+- **What the pool does:** it removes the allocations, but runs 45% more instructions than the map and is not faster on
+  BTCUSDT when warm. With empty caches it is faster. We guess its levels lie closer together, but did not prove it.
+
+## 16. Snapshots are loaded in one pass
+
+- **Options:** copy and sort; one pass over the snapshot, which Binance sends sorted.
+- **Numbers:** time to load a real snapshot into a used book, p50 in µs. `vector_sort_load` is the old way, kept in `bench/` only.
+
+| | Map | PoolMap | Vector, old way | Vector | Ladder 16 | Ladder 18 |
+|---|---|---|---|---|---|---|
+| BTCUSDT (5000 levels per side) | 368 | 391 | 98.6 | **8.1** | 28.5 | 104 |
+| LTCBTC (314 and 1403 levels) | 54 | 58 | 14.4 | **1.4** | 14.2 | 13.9 |
+
+- **Choice:** one pass. If a snapshot is not sorted, or has a price twice, it is sorted as before.
+- **Reason:** about 12 times faster on BTCUSDT and 11 times on LTCBTC. Every resync loads a snapshot.
+
+## 17. The ladder has 262,144 ticks per side (window 18)
+
+- **Options:** windows 13 to 20. 2^window ticks per side.
+- **Numbers, BTCUSDT.** "Empty caches" empties the caches before a message. "Levels moved" comes from
+  `build/gcc-release/measure data/20261203T121213Z/BTCUSDT`.
+
+| Window | p50 µs | p99.9 µs | Empty caches p50 µs | Empty caches p99 µs | ns per change | Fallback levels moved per change | Memory MB | Load, new book µs | Load, used book µs |
+|---|---|---|---|---|---|---|---|---|---|
+| 13 | 3.94 | 48.0 | 10.9 | 39.4 | 36.7 | 127.5 | 0.5 | 10 | 11 |
+| 15 | 2.88 | 36.7 | 9.5 | 30.8 | 26.4 | 100.4 | 0.9 | 16 | 18 |
+| 16 | 2.61 | 31.9 | 8.5 | 27.6 | 22.8 | 86.8 | 1.4 | 28 | 29 |
+| 17 | 1.99 | 24.8 | 7.0 | 22.5 | 18.0 | 62.2 | 2.4 | 61 | 52 |
+| **18** | 1.13 | 13.2 | 4.3 | 14.3 | 10.3 | 20.0 | 4.5 | 800 | 104 |
+| 19 | 0.90 | 7.2 | 3.6 | 11.2 | 8.0 | 5.3 | 8.7 | 1594 | 116 |
+| 20 | 0.79 | 6.0 | 2.9 | 9.8 | 6.7 | 0.8 | 17.2 | 3515 | 118 |
+
+Window 14 was not timed.
+
+- **Choice:** 18, for a single busy pair.
+- **The rule did not settle this.** It was written for four books. Read literally, window 20 wins. Windows 19 and 20 were
+  added only after a practice round showed that bigger was still faster. 18 is our judgment: 2.3 times as fast as 16 for
+  3.2 times the memory. Window 19 costs 1.9 times the memory for 1.3 times the speed.
+- **Empty caches:** 18 is better than 16 on BTCUSDT, 4.3 [4.3-5.1] against 8.5 [8.5-8.8] µs. On LTCBTC there is no gain:
+  224 [207-285] against 207 [192-215] ns.
+- **LTCBTC:** speed barely depends on the window (5.9 to 7.1 ns per change for 13 to 20). Window 18 takes 4.3 MB there,
+  2,501 bytes per level. Window 13 takes 0.16 MB.
+- **Why bigger is faster:** the levels outside the window are in a sorted vector, and fewer of them have to move. In one profile
+  per book, 42% of the samples were in memmove with window 16 and 12% with window 18. These shares include loading and decoding the
+  recording. (Commit 8b10aae, or the same name in today's benchmarks:
+  `taskset -c 4 perf record -e cpu_core/cycles/u build/gcc-release/bench/replay_bench data/20261203T121213Z/BTCUSDT ladder throughput 30`,
+  then `perf report`, and the same with `ladder18`.)
+- **The cache argument against it:** each fast core here has 1.25 MiB of L2 (`lscpu -C`, also in
+  `results/pipeline/machine.txt`). Window 16 takes 1.4 MB and roughly fits, window 18 takes 4.5 MB and doesn't. Our
+  benchmark gives one pair the whole cache. With many pairs on a core, we expect bigger windows to lose more. We did not
+  measure that. With one pair, L2 misses were about the same for both (0.78 and 0.81 per change).
+- **Future work:** a window per pair, small for thin ones.
+- **Why a new book takes 0.8 ms to load: page faults.** A page fault is the system handing over memory on first use. Window 18
+  takes 992 page faults per new book, window 16 takes none: its memory is reused. When malloc is told to keep its
+  memory, they disappear and the load drops from 1,028 to about 160 µs. It takes 1,028 and not 800 µs here because the
+  governor was `powersave` for this test. Counts of the whole program:
+
+| Page faults | 100 new books | 1100 new books | Per new book |
+|---|---|---|---|
+| Window 16 | 37,085 | 37,083 | 0 |
+| Window 18 | 137,201 | 1,129,202 | 992 |
+| Window 18, malloc keeps its memory | 37,299 | 37,299 | 0 |
+
+```bash
+taskset -c 4 perf stat -e page-faults build/gcc-release/bench/replay_bench data/20261203T121213Z/BTCUSDT ladder18 load 100
+# the same with 1100, and with "ladder" for window 16. Malloc keeps its memory with:
+GLIBC_TUNABLES=glibc.malloc.mmap_threshold=1073741824:glibc.malloc.trim_threshold=4294967296 \
+  taskset -c 4 build/gcc-release/bench/replay_bench data/20261203T121213Z/BTCUSDT ladder18 load 1000
+```
+
+- **Future work:** touch the memory once when the book is built, so that the first load is not slow.
+
+## 18. simdjson is the default decoder
+
+- **Options:** nlohmann/json 3.12.0; simdjson 5.3.0 On-Demand. A hand-written parser was not tried.
+- **Numbers:** mean time to decode one recorded message. Each is checked to give the same result as nlohmann.
+
+| | nlohmann, µs | simdjson, µs | Faster by |
+|---|---|---|---|
+| BTCUSDT | 39.9 [38.3-48.4] | 6.2 [6.1-8.5] | 6.4x |
+| LTCBTC | 1.61 [1.57-1.65] | 0.20 [0.19-0.21] | 8.0x |
+
+- **Choice:** simdjson, in the tools and later in the live client. nlohmann stays for comparison and for exchangeInfo.
+- **Reason:** speed, and it passes the same tests. Unknown fields are skipped and not fully checked, which we accept.
+- **Note:** the text is copied to add the room simdjson needs after it. That is in the times above.
+- **Why not `-march=native`:** it makes On-Demand use its AVX2 code ("haswell") instead of plain code ("fallback"), but
+  that gave no gain here. Our own number parsing took about 40% of the time in both builds in one profile each
+  (the `perf record` above with `decode_bench data/20261203T121213Z/BTCUSDT simdjson 10`). We did not prove why
+  AVX2 doesn't help.
+
+## 19. Finding: decoding now costs more than the book
+
+Full path with the defaults (simdjson, then ladder window 18), time per message. The decode and apply columns are parts of
+the same runs. Median of 5 rounds, governor `performance`, commit f847e1e. There was no heat throttling: 0 events in all
+10 runs.
+
+```bash
+python3 bench/run_all.py data/20261203T121213Z --only pipeline --out results/pipeline
+```
+
+| | Decode | Apply | Decode + apply |
+|---|---|---|---|
+| BTCUSDT mean, µs | 5.92 | 1.42 | **7.33** [7.33-7.45] |
+| BTCUSDT p50 | 4.85 | 1.15 | 6.01 |
+| BTCUSDT p99 | 20.4 | 5.5 | 25.4 |
+| BTCUSDT p99.9 | 29.3 | 11.2 | 37.9 |
+| LTCBTC mean, µs | 0.205 | 0.020 | **0.226** [0.225-0.232] |
+
+Decode + apply is timed as one interval with 3 clock reads.
+
+- **On BTCUSDT, decoding is 81% of the mean time,** 4.2 times the cost of applying. On LTCBTC it is 91%.
+- **The separate runs agree:** decoding 6.2 µs (decision 18) and applying 1.5 µs (10.3 ns times 144.5 changes per
+  message, decision 17), both means on BTCUSDT.
+- **So the next thing to optimise is decoding, not the book.**

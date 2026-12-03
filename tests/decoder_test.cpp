@@ -2,10 +2,13 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
+
+#include "orderbook/simdjson_decoder.hpp"
 
 namespace {
 
@@ -13,6 +16,7 @@ using orderbook::DepthSnapshot;
 using orderbook::DepthUpdate;
 using orderbook::JsonDecoder;
 using orderbook::Level;
+using orderbook::SimdjsonDecoder;
 
 using Levels = std::vector<Level>;
 
@@ -21,9 +25,9 @@ constexpr orderbook::SymbolSpec kSpec{1, 1000};
 
 // EXPECT_NO_THROW is there because the JSON library throws on wrong types unless
 // our code checks them first.
-template <class Message>
+template <class Decoder, class Message>
 void expect_rejected(const std::string& json) {
-  const JsonDecoder decoder(kSpec);
+  const Decoder decoder(kSpec);
   Message out;
   bool ok = true;
   EXPECT_NO_THROW(ok = decoder.decode(json, out)) << json;
@@ -67,9 +71,15 @@ const std::vector<std::string> kBadIds = {"null", "true", "\"1\"", "-1",
 
 const std::vector<std::string> kBadStrings = {"null", "true", "1", "[]", "{}"};
 
+// Both decoders must accept and reject the same messages.
+template <class T>
+class DecoderTest : public ::testing::Test {};
+using Decoders = ::testing::Types<JsonDecoder, SimdjsonDecoder>;
+TYPED_TEST_SUITE(DecoderTest, Decoders);
+
 // web-socket-streams.md, "Diff. Depth Stream", with its comments removed.
-TEST(Decoder, BinanceUpdateExample) {
-  const JsonDecoder decoder(kSpec);
+TYPED_TEST(DecoderTest, BinanceUpdateExample) {
+  const TypeParam decoder(kSpec);
   DepthUpdate out;
   ASSERT_TRUE(decoder.decode(R"({
     "e": "depthUpdate", "E": 1672515782136, "s": "BNBBTC", "U": 157, "u": 160,
@@ -84,8 +94,8 @@ TEST(Decoder, BinanceUpdateExample) {
 }
 
 // rest-api.md, "Order book", with its comments removed.
-TEST(Decoder, BinanceSnapshotExample) {
-  const JsonDecoder decoder(kSpec);
+TYPED_TEST(DecoderTest, BinanceSnapshotExample) {
+  const TypeParam decoder(kSpec);
   DepthSnapshot out;
   ASSERT_TRUE(decoder.decode(R"({
     "lastUpdateId": 1027024,
@@ -97,8 +107,8 @@ TEST(Decoder, BinanceSnapshotExample) {
   EXPECT_EQ(out.asks, (Levels{{400'000'200, 1'200'000'000}}));
 }
 
-TEST(Decoder, MissingIdsAndUnknownFieldsAreAccepted) {
-  const JsonDecoder decoder(kSpec);
+TYPED_TEST(DecoderTest, MissingIdsAndUnknownFieldsAreAccepted) {
+  const TypeParam decoder(kSpec);
   DepthUpdate update;
   ASSERT_TRUE(
       decoder.decode(R"({"e":"depthUpdate","s":"X","b":[],"a":[],"new":{"x":[1]}})", update));
@@ -110,15 +120,15 @@ TEST(Decoder, MissingIdsAndUnknownFieldsAreAccepted) {
   EXPECT_EQ(snapshot.last_update_id, std::nullopt);
 }
 
-TEST(Decoder, KeepsTheLargestId) {
-  const JsonDecoder decoder(kSpec);
+TYPED_TEST(DecoderTest, KeepsTheLargestId) {
+  const TypeParam decoder(kSpec);
   DepthSnapshot out;
   ASSERT_TRUE(decoder.decode(R"({"lastUpdateId":18446744073709551615,"bids":[],"asks":[]})", out));
   EXPECT_EQ(out.last_update_id, UINT64_MAX);
 }
 
-TEST(Decoder, DecodeClearsTheOutputFirst) {
-  const JsonDecoder decoder(kSpec);
+TYPED_TEST(DecoderTest, DecodeClearsTheOutputFirst) {
+  const TypeParam decoder(kSpec);
   const DepthUpdate used_update{1, 2, "OLD", {{1, 1}}, {{2, 2}}};
   const DepthSnapshot used_snapshot{1, {{1, 1}}, {{2, 2}}};
 
@@ -149,55 +159,91 @@ TEST(Decoder, DecodeClearsTheOutputFirst) {
   EXPECT_TRUE(snapshot.bids.empty() && snapshot.asks.empty());
 }
 
-TEST(Decoder, RejectsWhatIsNotAMessage) {
+TYPED_TEST(DecoderTest, RejectsWhatIsNotAMessage) {
   for (const auto& json : kNotAMessage) {
-    expect_rejected<DepthUpdate>(json);
-    expect_rejected<DepthSnapshot>(json);
+    expect_rejected<TypeParam, DepthUpdate>(json);
+    expect_rejected<TypeParam, DepthSnapshot>(json);
   }
 }
 
-TEST(Decoder, RejectsWrongTypesInUpdates) {
+// simdjson reads only what it is asked for, so these need checks of their own.
+TYPED_TEST(DecoderTest, RejectsTextAfterTheMessageAndCutMessages) {
+  const std::string update = R"({"e":"depthUpdate","s":"X","b":[["1","2"]],"a":[]})";
+  for (const char* after : {"x", "{}", "]", ",", "\xff"}) {
+    expect_rejected<TypeParam, DepthUpdate>(update + after);
+  }
+  for (std::size_t length = 0; length < update.size(); ++length) {
+    expect_rejected<TypeParam, DepthUpdate>(update.substr(0, length));
+  }
+}
+
+TYPED_TEST(DecoderTest, AcceptsKeysInAnyOrderAndTheLastDuplicate) {
+  const TypeParam decoder(kSpec);
+  DepthUpdate out;
+  ASSERT_TRUE(decoder.decode(
+      R"({"a":[],"b":[["9","9"]],"s":"X","u":7,"b":[["3","4"]],"e":"depthUpdate"})", out));
+  EXPECT_EQ(out.final_update_id, 7U);
+  EXPECT_EQ(out.bids, (Levels{{300'000'000, 400'000'000}}));
+}
+
+TYPED_TEST(DecoderTest, ReusesItsBufferForShorterMessages) {
+  const TypeParam decoder(kSpec);
+  DepthUpdate out;
+  const std::string long_symbol(5000, 'L');
+  ASSERT_TRUE(
+      decoder.decode(R"({"e":"depthUpdate","s":")" + long_symbol + R"(","b":[],"a":[]})", out));
+  EXPECT_EQ(out.symbol, long_symbol);
+  ASSERT_TRUE(decoder.decode(R"({"e":"depthUpdate","s":"X","b":[],"a":[]})", out));
+  EXPECT_EQ(out.symbol, "X");
+}
+
+TYPED_TEST(DecoderTest, RejectsWrongTypesInUpdates) {
   for (const auto& bad : kBadLevels) {
-    expect_rejected<DepthUpdate>(R"({"e":"depthUpdate","s":"X","b":)" + bad + R"(,"a":[]})");
-    expect_rejected<DepthUpdate>(R"({"e":"depthUpdate","s":"X","b":[],"a":)" + bad + "}");
+    expect_rejected<TypeParam, DepthUpdate>(R"({"e":"depthUpdate","s":"X","b":)" + bad +
+                                            R"(,"a":[]})");
+    expect_rejected<TypeParam, DepthUpdate>(R"({"e":"depthUpdate","s":"X","b":[],"a":)" + bad +
+                                            "}");
   }
   for (const auto& bad : kBadIds) {
-    expect_rejected<DepthUpdate>(R"({"e":"depthUpdate","s":"X","b":[],"a":[],"U":)" + bad + "}");
-    expect_rejected<DepthUpdate>(R"({"e":"depthUpdate","s":"X","b":[],"a":[],"u":)" + bad + "}");
+    expect_rejected<TypeParam, DepthUpdate>(R"({"e":"depthUpdate","s":"X","b":[],"a":[],"U":)" +
+                                            bad + "}");
+    expect_rejected<TypeParam, DepthUpdate>(R"({"e":"depthUpdate","s":"X","b":[],"a":[],"u":)" +
+                                            bad + "}");
   }
   for (const auto& bad : kBadStrings) {
-    expect_rejected<DepthUpdate>(R"({"s":"X","b":[],"a":[],"e":)" + bad + "}");
-    expect_rejected<DepthUpdate>(R"({"e":"depthUpdate","b":[],"a":[],"s":)" + bad + "}");
+    expect_rejected<TypeParam, DepthUpdate>(R"({"s":"X","b":[],"a":[],"e":)" + bad + "}");
+    expect_rejected<TypeParam, DepthUpdate>(R"({"e":"depthUpdate","b":[],"a":[],"s":)" + bad + "}");
   }
 }
 
-TEST(Decoder, RejectsWrongTypesInSnapshots) {
+TYPED_TEST(DecoderTest, RejectsWrongTypesInSnapshots) {
   for (const auto& bad : kBadLevels) {
-    expect_rejected<DepthSnapshot>(R"({"bids":)" + bad + R"(,"asks":[]})");
-    expect_rejected<DepthSnapshot>(R"({"bids":[],"asks":)" + bad + "}");
+    expect_rejected<TypeParam, DepthSnapshot>(R"({"bids":)" + bad + R"(,"asks":[]})");
+    expect_rejected<TypeParam, DepthSnapshot>(R"({"bids":[],"asks":)" + bad + "}");
   }
   for (const auto& bad : kBadIds) {
-    expect_rejected<DepthSnapshot>(R"({"bids":[],"asks":[],"lastUpdateId":)" + bad + "}");
+    expect_rejected<TypeParam, DepthSnapshot>(R"({"bids":[],"asks":[],"lastUpdateId":)" + bad +
+                                              "}");
   }
 }
 
-TEST(Decoder, RejectsMissingFieldsAndOtherEvents) {
-  expect_rejected<DepthUpdate>(R"({"s":"X","b":[],"a":[]})");
-  expect_rejected<DepthUpdate>(R"({"e":"depthUpdate","b":[],"a":[]})");
-  expect_rejected<DepthUpdate>(R"({"e":"depthUpdate","s":"X","a":[]})");
-  expect_rejected<DepthUpdate>(R"({"e":"depthUpdate","s":"X","b":[]})");
-  expect_rejected<DepthUpdate>(R"({"e":"trade","s":"X","b":[],"a":[]})");
-  expect_rejected<DepthSnapshot>(R"({"bids":[]})");
-  expect_rejected<DepthSnapshot>(R"({"asks":[]})");
+TYPED_TEST(DecoderTest, RejectsMissingFieldsAndOtherEvents) {
+  expect_rejected<TypeParam, DepthUpdate>(R"({"s":"X","b":[],"a":[]})");
+  expect_rejected<TypeParam, DepthUpdate>(R"({"e":"depthUpdate","b":[],"a":[]})");
+  expect_rejected<TypeParam, DepthUpdate>(R"({"e":"depthUpdate","s":"X","a":[]})");
+  expect_rejected<TypeParam, DepthUpdate>(R"({"e":"depthUpdate","s":"X","b":[]})");
+  expect_rejected<TypeParam, DepthUpdate>(R"({"e":"trade","s":"X","b":[],"a":[]})");
+  expect_rejected<TypeParam, DepthSnapshot>(R"({"bids":[]})");
+  expect_rejected<TypeParam, DepthSnapshot>(R"({"asks":[]})");
 }
 
-TEST(JsonDecoder, UsesTheUnitsOfThePair) {
-  const JsonDecoder bttc(orderbook::SymbolSpec{1, 100'000'000});
+TYPED_TEST(DecoderTest, UsesTheUnitsOfThePair) {
+  const TypeParam bttc(orderbook::SymbolSpec{1, 100'000'000});
   DepthSnapshot out;
   ASSERT_TRUE(bttc.decode(R"({"bids":[["0.00000030","1205980169260.0"]],"asks":[]})", out));
   EXPECT_EQ(out.bids, (Levels{{30, 1'205'980'169'260'000}}));
 
-  const JsonDecoder cents(orderbook::SymbolSpec{1'000'000, 1'000'000});
+  const TypeParam cents(orderbook::SymbolSpec{1'000'000, 1'000'000});
   EXPECT_TRUE(cents.decode(R"({"bids":[["1.01","0.015"]],"asks":[]})", out));
   EXPECT_EQ(out.bids, (Levels{{101, 1500}}));
   EXPECT_FALSE(cents.decode(R"({"bids":[["1.015","1"]],"asks":[]})", out));

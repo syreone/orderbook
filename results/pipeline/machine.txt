@@ -1,0 +1,66 @@
+date: 2026-12-03 19:10 UTC
+command: python3 bench/run_all.py data/20261203T121213Z --only pipeline --out results/pipeline
+commit: f847e1e
+uncommitted files: none
+kernel: Linux 7.0.0-43-generic
+compiler: g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+flags: gcc-release -O3 -DNDEBUG, gcc-native adds -march=native
+checked in compile_commands.json: True
+fast (P) CPUs: 0-11
+slow (E) CPUs: 12-15
+benchmarks on CPU 4, kept free: CPU 5 (same core)
+  cpu0: core shared by CPUs 0-1, max 4700 MHz
+  cpu1: core shared by CPUs 0-1, max 4700 MHz
+  cpu2: core shared by CPUs 2-3, max 4700 MHz
+  cpu3: core shared by CPUs 2-3, max 4700 MHz
+  cpu4: core shared by CPUs 4-5, max 4900 MHz
+  cpu5: core shared by CPUs 4-5, max 4900 MHz
+  cpu6: core shared by CPUs 6-7, max 4900 MHz
+  cpu7: core shared by CPUs 6-7, max 4900 MHz
+  cpu8: core shared by CPUs 8-9, max 4700 MHz
+  cpu9: core shared by CPUs 8-9, max 4700 MHz
+  cpu10: core shared by CPUs 10-11, max 4700 MHz
+  cpu11: core shared by CPUs 10-11, max 4700 MHz
+  cpu12: core shared by CPUs 12, max 3600 MHz
+  cpu13: core shared by CPUs 13, max 3600 MHz
+  cpu14: core shared by CPUs 14, max 3600 MHz
+  cpu15: core shared by CPUs 15, max 3600 MHz
+governor: performance
+energy preference: performance
+turbo off: 0
+perf_event_paranoid: 2
+
+CPU CORE SOCKET    MAXMHZ
+  0    0      0 4700.0000
+  1    0      0 4700.0000
+  2    1      0 4700.0000
+  3    1      0 4700.0000
+  4    2      0 4900.0000
+  5    2      0 4900.0000
+  6    3      0 4900.0000
+  7    3      0 4900.0000
+  8    4      0 4700.0000
+  9    4      0 4700.0000
+ 10    5      0 4700.0000
+ 11    5      0 4700.0000
+ 12    6      0 3600.0000
+ 13    7      0 3600.0000
+ 14    8      0 3600.0000
+ 15    9      0 3600.0000
+
+Model name:                              13th Gen Intel(R) Core(TM) i7-13620H
+L1d cache:                               416 KiB (10 instances)
+L1i cache:                               448 KiB (10 instances)
+L2 cache:                                9.5 MiB (7 instances)
+L3 cache:                                24 MiB (1 instance)
+
+NAME ONE-SIZE ALL-SIZE WAYS TYPE        LEVEL  SETS PHY-LINE COHERENCY-SIZE
+L1d       48K     416K   12 Data            1    64        1             64
+L1i       32K     448K    8 Instruction     1    64        1             64
+L2       1.3M     9.5M   10 Unified         2  2048        1             64
+L3        24M      24M   12 Unified         3 32768        1             64
+caches of CPU 4, by level (size, shared with): 1 Data 48K (4-5), 1 Instruction 32K (4-5), 2 Unified 1280K (4-5), 3 Unified 24576K (0-15)
+
+total        used        free      shared  buff/cache   available
+Mem:           23686       13738        5091        6534       12101        9947
+Swap:            511         511           0

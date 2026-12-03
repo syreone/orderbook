@@ -11,3 +11,6 @@ data/
 .vscode/
 .cache/
 .claude/
+
+# Kept as raw.csv.gz.
+results/**/raw.csv

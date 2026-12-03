@@ -56,6 +56,24 @@ TYPED_TEST(BookTest, SnapshotSkipsZeroQuantities) {
   this->expect_book({{99, 1}}, {});
 }
 
+// The vector has a fast way for sorted snapshots and a slow one for the rest.
+TYPED_TEST(BookTest, SnapshotMayBeSortedUnsortedOrRepeatPrices) {
+  const Levels bids{{100, 2}, {99, 3}, {97, 1}};
+  const Levels asks{{101, 5}, {102, 6}, {104, 4}};
+  this->snapshot(bids, asks);
+  this->expect_book(bids, asks);
+  this->snapshot({{100, 2}, {99, 0}, {98, 0}, {97, 1}}, {{101, 5}, {103, 0}});
+  this->expect_book({{100, 2}, {97, 1}}, {{101, 5}});
+  // Sorted up to the last level, in either direction.
+  this->snapshot({{100, 2}, {97, 1}, {99, 3}}, {{102, 6}, {104, 4}, {101, 5}});
+  this->expect_book(bids, asks);
+  this->snapshot({{99, 3}, {100, 2}, {97, 1}}, {{102, 6}, {101, 5}, {104, 4}});
+  this->expect_book(bids, asks);
+  // Sorted, but a price comes twice. The last one wins, also if it deletes.
+  this->snapshot({{100, 9}, {100, 2}, {99, 3}, {97, 1}, {97, 0}}, {{101, 0}, {101, 5}});
+  this->expect_book({{100, 2}, {99, 3}}, {{101, 5}});
+}
+
 TYPED_TEST(BookTest, InsertsWithoutASnapshot) {
   this->update({{100, 1}}, {{101, 2}});
   this->expect_book({{100, 1}}, {{101, 2}});

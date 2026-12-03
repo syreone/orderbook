@@ -9,6 +9,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # files that only exist after a build, so clang-tidy fails on a fresh configure.
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
+option(ORDERBOOK_BENCH "Build the benchmarks" OFF)
 option(ORDERBOOK_SANITIZE "Build with ASan and UBSan" OFF)
 
 if(ORDERBOOK_SANITIZE)
@@ -34,11 +35,20 @@ FetchContent_Declare(nlohmann_json
   # SYSTEM keeps warnings from its headers out of our -Werror build.
   SYSTEM
 )
-FetchContent_MakeAvailable(nlohmann_json)
+FetchContent_Declare(simdjson
+  URL https://github.com/simdjson/simdjson/archive/refs/tags/v5.3.0.tar.gz
+  # Also computed from our own download.
+  URL_HASH SHA256=5e59df8bd3fa760937e6a2ca68193399c85b52b5042716700b149a734737dced
+  DOWNLOAD_EXTRACT_TIMESTAMP ON
+  SYSTEM
+)
+FetchContent_MakeAvailable(nlohmann_json simdjson)
 
-add_library(orderbook src/decimal.cpp src/json_decoder.cpp src/recording.cpp)
+add_library(orderbook
+  src/decimal.cpp src/json_decoder.cpp src/recording.cpp src/simdjson_decoder.cpp)
 target_include_directories(orderbook PUBLIC ${PROJECT_SOURCE_DIR}/include)
-target_link_libraries(orderbook PRIVATE orderbook_warnings nlohmann_json::nlohmann_json)
+target_link_libraries(orderbook PRIVATE
+  orderbook_warnings nlohmann_json::nlohmann_json simdjson::simdjson)
 
 foreach(tool replay measure)
   add_executable(${tool} tools/${tool}.cpp)
@@ -48,4 +58,8 @@ endforeach()
 include(CTest)
 if(BUILD_TESTING)
   add_subdirectory(tests)
+endif()
+
+if(ORDERBOOK_BENCH)
+  add_subdirectory(bench)
 endif()

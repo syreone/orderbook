@@ -9,6 +9,7 @@
 #include "orderbook/ladder_book.hpp"
 #include "orderbook/map_book.hpp"
 #include "orderbook/replay.hpp"
+#include "orderbook/simdjson_decoder.hpp"
 
 namespace {
 
@@ -48,9 +49,12 @@ void print_window(const Recording& recording) {
   LadderBook<WindowBits> book;
   LadderStats stats;
   replay(recording, book, stats);
-  std::printf("  %8zu  %13.1f%% %13.1f%%  %9zu %9zu\n", std::size_t{1} << WindowBits,
+  LadderBook<WindowBits> again;
+  MoveStats moves;
+  replay(recording, again, moves);
+  std::printf("  %8zu  %13.1f%% %13.1f%%  %9zu %9zu  %12.1f\n", std::size_t{1} << WindowBits,
               100 - stats.bid_fallback_percent(), 100 - stats.ask_fallback_percent(),
-              book.bid_side().recentres(), book.ask_side().recentres());
+              book.bid_side().recentres(), book.ask_side().recentres(), moves.back_per_change());
 }
 
 int run(const char* folder) {
@@ -59,7 +63,7 @@ int run(const char* folder) {
   SymbolSpec spec;
   auto error = read_recording(folder, raw);
   if (!error) error = read_symbol_spec(folder, spec);
-  if (!error) error = decode_recording(JsonDecoder(spec), raw, recording);
+  if (!error) error = decode_recording(SimdjsonDecoder(spec), raw, recording);
   if (error) {
     std::printf("error: %s\n", error->c_str());
     return 1;
@@ -79,13 +83,22 @@ int run(const char* folder) {
   print("bids", stats.bids);
   print("asks", stats.asks);
   std::printf("ladder windows, bids / asks\n");
-  std::printf("     ticks  updates inside the window      recentres\n");
+  std::printf(
+      "     ticks  updates inside the window      recentres  fallback levels moved per change\n");
   print_window<10>(recording);
   print_window<13>(recording);
   print_window<15>(recording);
   print_window<16>(recording);
   print_window<17>(recording);
   print_window<18>(recording);
+  print_window<19>(recording);
+  print_window<20>(recording);
+
+  MapBook vector_like;
+  MoveStats moves;
+  replay(recording, vector_like, moves);
+  std::printf("levels a sorted vector moves per change: best at back %.1f, best in front %.1f\n",
+              moves.back_per_change(), moves.front_per_change());
   return 0;
 }
 
