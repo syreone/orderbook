@@ -5,6 +5,9 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+# We use no C++20 modules. With scanning on, Clang's compile commands name .modmap
+# files that only exist after a build, so clang-tidy fails on a fresh configure.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 option(ORDERBOOK_SANITIZE "Build with ASan and UBSan" OFF)
 
