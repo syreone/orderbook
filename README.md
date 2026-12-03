@@ -5,12 +5,12 @@ apostolovluka@gmail.com
 
 A C++20 order book for the Binance spot diff-depth stream.
 
-> Status: scaffold only. The order book comes in the next PR.
+> Status: correct baseline book with tests. Measurements and optimisation come later.
 
 ## Build and test
 
 Needs CMake 3.28+, Ninja, and GCC or Clang with C++20. The first configure
-downloads GoogleTest, so it needs internet.
+downloads GoogleTest and nlohmann/json, so it needs internet.
 
 On Ubuntu 26.04:
 
@@ -45,7 +45,13 @@ TODO
 
 ## Limitations
 
-TODO
+- Prices and quantities above 92,233,720,368.54775807 are rejected with an error, because
+  they don't fit in 64 bits at 8 decimals. Some real levels are bigger. See decision 5 in
+  [docs/decisions.md](docs/decisions.md).
+- A snapshot holds at most 7500 levels per side. Binance: "you won't learn the quantities for
+  the levels outside of the initial snapshot unless they change."
+- Only raw streams are read, not combined streams (`{"stream":...,"data":...}`).
+- Update ids are decoded but not checked yet.
 
 ## With more time
 
@@ -54,7 +60,12 @@ TODO
 ## Libraries and sources
 
 - [GoogleTest 1.18.0](https://github.com/google/googletest/releases/tag/v1.18.0): test framework.
-- [Binance spot API docs](https://developers.binance.com/docs/binance-spot-api-docs)
+- [nlohmann/json 3.12.0](https://github.com/nlohmann/json/releases/tag/v3.12.0): reads the JSON.
+  Our own code turns the decimal strings into integers and checks every type. The release lists
+  no checksum, so the pinned hash was computed from our own download.
+- [Binance spot API docs](https://developers.binance.com/docs/binance-spot-api-docs): diff-depth
+  stream, "How to manage a local order book correctly", and REST "Order book". Read in
+  [their GitHub copy](https://github.com/binance/binance-spot-api-docs/tree/95ee7ad7cb206007aa11ff0326258ae2c2315cd8).
 
 ## Time spent
 

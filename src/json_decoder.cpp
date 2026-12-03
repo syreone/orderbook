@@ -1,0 +1,92 @@
+#include <nlohmann/json.hpp>
+#include <string>
+#include <variant>
+
+#include "orderbook/decimal.hpp"
+#include "orderbook/decoder.hpp"
+
+namespace orderbook {
+namespace {
+
+using Json = nlohmann::json;
+
+// nlohmann throws when a value is read as the wrong type, and an exception must
+// not be how a bad message shows up. So every value is type-checked before use.
+
+Json parse(std::string_view text) {
+  // The last argument turns parse exceptions off. A failed parse gives a value
+  // that is not an object, which the callers reject.
+  return Json::parse(text, nullptr, false);
+}
+
+bool read_decimal(const Json& value, std::int64_t& out) {
+  // Binance sends numbers as strings. A bare JSON number would already have
+  // gone through a float inside the library, so it is rejected.
+  if (!value.is_string()) return false;
+  const auto result = parse_decimal(value.get_ref<const std::string&>());
+  const auto* number = std::get_if<std::int64_t>(&result);
+  if (number == nullptr) return false;
+  out = *number;
+  return true;
+}
+
+bool read_levels(const Json& object, const char* key, std::vector<Level>& out) {
+  const auto levels = object.find(key);
+  if (levels == object.end() || !levels->is_array()) return false;
+  out.reserve(levels->size());
+  for (const Json& entry : *levels) {
+    if (!entry.is_array() || entry.size() != 2) return false;
+    Level level;
+    if (!read_decimal(entry[0], level.price) || !read_decimal(entry[1], level.quantity)) {
+      return false;
+    }
+    out.push_back(level);
+  }
+  return true;
+}
+
+// A missing id is fine, an id of the wrong type is not.
+bool read_optional_id(const Json& object, const char* key, std::optional<std::uint64_t>& out) {
+  const auto id = object.find(key);
+  if (id == object.end()) return true;
+  if (!id->is_number_unsigned()) return false;
+  out = id->get<std::uint64_t>();
+  return true;
+}
+
+bool read_string(const Json& object, const char* key, std::string& out) {
+  const auto value = object.find(key);
+  if (value == object.end() || !value->is_string()) return false;
+  out = value->get_ref<const std::string&>();
+  return true;
+}
+
+}  // namespace
+
+bool JsonDecoder::decode(std::string_view json, DepthSnapshot& out) const {
+  out.last_update_id.reset();
+  out.bids.clear();
+  out.asks.clear();
+
+  const Json message = parse(json);
+  return message.is_object() && read_optional_id(message, "lastUpdateId", out.last_update_id) &&
+         read_levels(message, "bids", out.bids) && read_levels(message, "asks", out.asks);
+}
+
+bool JsonDecoder::decode(std::string_view json, DepthUpdate& out) const {
+  out.first_update_id.reset();
+  out.final_update_id.reset();
+  out.symbol.clear();
+  out.bids.clear();
+  out.asks.clear();
+
+  const Json message = parse(json);
+  std::string event;
+  return message.is_object() && read_string(message, "e", event) && event == "depthUpdate" &&
+         read_string(message, "s", out.symbol) &&
+         read_optional_id(message, "U", out.first_update_id) &&
+         read_optional_id(message, "u", out.final_update_id) &&
+         read_levels(message, "b", out.bids) && read_levels(message, "a", out.asks);
+}
+
+}  // namespace orderbook

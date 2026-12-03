@@ -24,8 +24,21 @@ add_library(orderbook_warnings INTERFACE)
 target_compile_options(orderbook_warnings INTERFACE
   -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Werror)
 
-add_library(orderbook INTERFACE)
-target_include_directories(orderbook INTERFACE ${PROJECT_SOURCE_DIR}/include)
+include(FetchContent)
+FetchContent_Declare(nlohmann_json
+  URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+  # The release lists no checksum. This one was computed from our own download, so
+  # it only guarantees that everyone builds the same file.
+  URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
+  DOWNLOAD_EXTRACT_TIMESTAMP ON
+  # SYSTEM keeps warnings from its headers out of our -Werror build.
+  SYSTEM
+)
+FetchContent_MakeAvailable(nlohmann_json)
+
+add_library(orderbook src/decimal.cpp src/json_decoder.cpp)
+target_include_directories(orderbook PUBLIC ${PROJECT_SOURCE_DIR}/include)
+target_link_libraries(orderbook PRIVATE orderbook_warnings nlohmann_json::nlohmann_json)
 
 include(CTest)
 if(BUILD_TESTING)
