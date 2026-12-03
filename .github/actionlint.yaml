@@ -1,0 +1,4 @@
+# actionlint 1.7.12 may not know this newer GitHub-hosted runner label.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04

@@ -1,0 +1,16 @@
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  clang-analyzer-*,
+  performance-*,
+  modernize-use-nullptr,
+  modernize-use-override,
+  modernize-use-using,
+  modernize-loop-convert,
+  readability-container-size-empty,
+  readability-const-return-type,
+  readability-redundant-*
+WarningsAsErrors: "*"
+HeaderFilterRegex: "/(include|src|tests|bench|apps)/"
+ExcludeHeaderFilterRegex: "/_deps/"
