@@ -5,13 +5,10 @@
 #include <utility>
 
 #include "book_levels.hpp"
-#include "orderbook/map_book.hpp"
+#include "books.hpp"
 
 namespace orderbook::test {
 namespace {
-
-// Typed tests: every book added to this list has to pass all of them.
-using Books = ::testing::Types<MapBook>;
 
 template <class B>
 class BookTest : public ::testing::Test {

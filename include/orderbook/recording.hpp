@@ -30,7 +30,7 @@ std::optional<std::string> read_recording(const std::filesystem::path& folder, R
 std::optional<std::string> decode_recording(const Decoder& decoder, const RawRecording& raw,
                                             Recording& out);
 
-// The price step from exchange_info.json, scaled like every price.
-std::optional<std::string> read_tick_size(const std::filesystem::path& folder, Price& out);
+// The pair's price and quantity steps, from exchange_info.json.
+std::optional<std::string> read_symbol_spec(const std::filesystem::path& folder, SymbolSpec& out);
 
 }  // namespace orderbook

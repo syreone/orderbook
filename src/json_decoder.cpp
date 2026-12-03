@@ -19,25 +19,27 @@ Json parse(std::string_view text) {
   return Json::parse(text, nullptr, false);
 }
 
-bool read_decimal(const Json& value, std::int64_t& out) {
+bool read_number(const Json& value, const DecimalUnit& unit, std::int64_t& out) {
   // Binance sends numbers as strings. A bare JSON number would already have
   // gone through a float inside the library, so it is rejected.
   if (!value.is_string()) return false;
-  const auto result = parse_decimal(value.get_ref<const std::string&>());
+  const auto result = parse_scaled(value.get_ref<const std::string&>(), unit);
   const auto* number = std::get_if<std::int64_t>(&result);
   if (number == nullptr) return false;
   out = *number;
   return true;
 }
 
-bool read_levels(const Json& object, const char* key, std::vector<Level>& out) {
+bool read_levels(const Json& object, const char* key, const DecimalUnit& price_unit,
+                 const DecimalUnit& quantity_unit, std::vector<Level>& out) {
   const auto levels = object.find(key);
   if (levels == object.end() || !levels->is_array()) return false;
   out.reserve(levels->size());
   for (const Json& entry : *levels) {
     if (!entry.is_array() || entry.size() != 2) return false;
     Level level;
-    if (!read_decimal(entry[0], level.price) || !read_decimal(entry[1], level.quantity)) {
+    if (!read_number(entry[0], price_unit, level.price) ||
+        !read_number(entry[1], quantity_unit, level.quantity)) {
       return false;
     }
     out.push_back(level);
@@ -70,7 +72,8 @@ bool JsonDecoder::decode(std::string_view json, DepthSnapshot& out) const {
 
   const Json message = parse(json);
   return message.is_object() && read_optional_id(message, "lastUpdateId", out.last_update_id) &&
-         read_levels(message, "bids", out.bids) && read_levels(message, "asks", out.asks);
+         read_levels(message, "bids", price_unit_, quantity_unit_, out.bids) &&
+         read_levels(message, "asks", price_unit_, quantity_unit_, out.asks);
 }
 
 bool JsonDecoder::decode(std::string_view json, DepthUpdate& out) const {
@@ -86,7 +89,8 @@ bool JsonDecoder::decode(std::string_view json, DepthUpdate& out) const {
          read_string(message, "s", out.symbol) &&
          read_optional_id(message, "U", out.first_update_id) &&
          read_optional_id(message, "u", out.final_update_id) &&
-         read_levels(message, "b", out.bids) && read_levels(message, "a", out.asks);
+         read_levels(message, "b", price_unit_, quantity_unit_, out.bids) &&
+         read_levels(message, "a", price_unit_, quantity_unit_, out.asks);
 }
 
 }  // namespace orderbook

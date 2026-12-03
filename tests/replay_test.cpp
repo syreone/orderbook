@@ -3,11 +3,13 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "book_levels.hpp"
+#include "books.hpp"
 #include "market_stats.hpp"
 #include "orderbook/map_book.hpp"
 #include "reference_book.hpp"
@@ -16,12 +18,15 @@ namespace orderbook::test {
 namespace {
 
 const std::filesystem::path kSample = SAMPLE_RECORDING;
+constexpr SymbolSpec kSampleSpec{1'000'000, 100'000};  // steps of 0.01 and 0.001
 
 Recording load_sample() {
   RawRecording raw;
   Recording recording;
+  SymbolSpec spec;
   EXPECT_EQ(read_recording(kSample, raw), std::nullopt);
-  EXPECT_EQ(decode_recording(JsonDecoder{}, raw, recording), std::nullopt);
+  EXPECT_EQ(read_symbol_spec(kSample, spec), std::nullopt);
+  EXPECT_EQ(decode_recording(JsonDecoder(spec), raw, recording), std::nullopt);
   return recording;
 }
 
@@ -48,7 +53,11 @@ struct CompareWithReference {
   ReferenceSide asks;
 };
 
-TEST(Replay, SampleMatchesTheReferenceBook) {
+template <class B>
+class BookReplayTest : public ::testing::Test {};
+TYPED_TEST_SUITE(BookReplayTest, Books);
+
+TYPED_TEST(BookReplayTest, SampleMatchesTheReferenceBook) {
   const Recording recording = load_sample();
   CompareWithReference reference;
   for (const Level& level : recording.snapshot.bids)
@@ -56,7 +65,7 @@ TEST(Replay, SampleMatchesTheReferenceBook) {
   for (const Level& level : recording.snapshot.asks)
     reference.asks.set(level.price, level.quantity);
 
-  MapBook book;
+  TypeParam book;
   const ReplayResult result = replay(recording, book, reference);
   EXPECT_EQ(result.status, ReplayStatus::Finished);
   // The snapshot is taken right after update 5.
@@ -64,9 +73,9 @@ TEST(Replay, SampleMatchesTheReferenceBook) {
   EXPECT_EQ(result.applied, 395U);
 }
 
-TEST(Replay, SampleEndsOnItsLastCheckSnapshot) {
+TYPED_TEST(BookReplayTest, SampleEndsOnItsLastCheckSnapshot) {
   const Recording recording = load_sample();
-  MapBook book;
+  TypeParam book;
   ASSERT_EQ(replay(recording, book).status, ReplayStatus::Finished);
   ASSERT_EQ(recording.checks.size(), 2U);
   EXPECT_TRUE(matches_snapshot(book, recording.snapshot, recording.checks[1]));
@@ -110,28 +119,69 @@ TEST(DecodeRecording, ReportsTheBadLine) {
 
   RawRecording bad = good;
   bad.updates[6] = "{}";
-  EXPECT_EQ(decode_recording(JsonDecoder{}, bad, out), "updates.jsonl line 7 is not valid");
+  EXPECT_EQ(decode_recording(JsonDecoder(kSampleSpec), bad, out),
+            "updates.jsonl line 7 is not valid");
 
   bad = good;
   bad.updates[2].replace(bad.updates[2].find("MADEUP"), 6, "OTHERS");
-  EXPECT_EQ(decode_recording(JsonDecoder{}, bad, out), "updates.jsonl line 3 is for another pair");
+  EXPECT_EQ(decode_recording(JsonDecoder(kSampleSpec), bad, out),
+            "updates.jsonl line 3 is for another pair");
 
   bad = good;
   bad.snapshot = "[]";
-  EXPECT_EQ(decode_recording(JsonDecoder{}, bad, out), "snapshot.json is not valid");
+  EXPECT_EQ(decode_recording(JsonDecoder(kSampleSpec), bad, out), "snapshot.json is not valid");
 
   bad = good;
   bad.checks[1] = "[]";
-  EXPECT_EQ(decode_recording(JsonDecoder{}, bad, out), "check_2.json is not valid");
+  EXPECT_EQ(decode_recording(JsonDecoder(kSampleSpec), bad, out), "check_2.json is not valid");
 }
 
 TEST(ReadRecording, ReportsMissingFiles) {
   RawRecording raw;
-  Price tick = 0;
+  SymbolSpec spec;
   EXPECT_EQ(read_recording(kSample / "missing", raw), "can't read snapshot.json");
-  EXPECT_TRUE(read_tick_size(kSample / "missing", tick));
-  EXPECT_EQ(read_tick_size(kSample, tick), std::nullopt);
-  EXPECT_EQ(tick, 1'000'000);
+  EXPECT_TRUE(read_symbol_spec(kSample / "missing", spec));
+  EXPECT_EQ(read_symbol_spec(kSample, spec), std::nullopt);
+  EXPECT_EQ(spec, kSampleSpec);
+}
+
+TEST(ReadSymbolSpec, RejectsBrokenFiles) {
+  const auto folder = std::filesystem::path(::testing::TempDir()) / "orderbook_broken_spec";
+  std::filesystem::create_directories(folder);
+  const std::string price = R"({"filterType":"PRICE_FILTER","tickSize":"0.01"})";
+  const std::string lot = R"({"filterType":"LOT_SIZE","stepSize":"0.001"})";
+  const auto wrap = [](const std::string& filters) {
+    return R"({"symbols":[{"filters":)" + filters + "}]}";
+  };
+  const auto read = [&](const std::string& text, SymbolSpec& spec) {
+    std::ofstream(folder / "exchange_info.json", std::ios::binary) << text;
+    return read_symbol_spec(folder, spec);
+  };
+
+  SymbolSpec spec;
+  EXPECT_EQ(read(wrap("[" + price + "," + lot + "]"), spec), std::nullopt);
+  EXPECT_EQ(spec, kSampleSpec);
+
+  const std::vector<std::string> broken = {
+      "",
+      "[]",
+      "{}",
+      R"({"symbols":[]})",
+      wrap("1"),
+      wrap("[1]"),
+      wrap("[" + price + "]"),
+      wrap("[" + lot + "]"),
+      wrap("[" + price + R"(,{"filterType":"LOT_SIZE"}])"),
+      wrap("[" + price + R"(,{"filterType":"LOT_SIZE","stepSize":0.001}])"),
+      wrap("[" + price + R"(,{"filterType":"LOT_SIZE","stepSize":"0.00000000"}])"),
+      wrap("[" + price + R"(,{"filterType":"LOT_SIZE","stepSize":"x"}])"),
+      wrap("[" + lot + R"(,{"filterType":"PRICE_FILTER","tickSize":"-1"}])"),
+  };
+  for (const std::string& text : broken) {
+    EXPECT_TRUE(read(text, spec)) << text;
+    EXPECT_EQ(spec, kSampleSpec) << text;  // left as it was
+  }
+  std::filesystem::remove_all(folder);
 }
 
 // A side with kSnapshotLevels levels was cut off, so prices past its end are unknown.
@@ -174,37 +224,32 @@ TEST(MarketStats, CountsASmallExample) {
   // A new best, a change, a delete, a delete of a missing level.
   update.bids = {{102, 5}, {98, 7}, {90, 0}, {80, 0}};
   update.asks = {{110, 2}};
-  MarketStats stats(2);
+  MarketStats stats;
   stats.before(book, update);
 
   EXPECT_EQ(stats.bids.added, 1U);
   EXPECT_EQ(stats.bids.changed, 1U);
   EXPECT_EQ(stats.bids.deleted, 1U);
   EXPECT_EQ(stats.bids.deleted_missing, 1U);
-  // Levels better: 0, 1, 2, 3. Ticks of 2 from 100: -1, 1, 5, 10.
+  // Levels better: 0, 1, 2, 3. Ticks from 100: -2, 2, 10, 20.
   EXPECT_EQ(stats.bids.levels_away.percentile(50), 1);
   EXPECT_EQ(stats.bids.levels_away.percentile(100), 3);
-  EXPECT_EQ(stats.bids.ticks_away.percentile(0), -1);
-  EXPECT_EQ(stats.bids.ticks_away.percentile(100), 10);
+  EXPECT_EQ(stats.bids.ticks_away.percentile(0), -2);
+  EXPECT_EQ(stats.bids.ticks_away.percentile(100), 20);
   EXPECT_DOUBLE_EQ(stats.bids.ticks_away.percent_below(0), 25.0);
-  EXPECT_DOUBLE_EQ(stats.bids.ticks_away.percent_below(1), 25.0);  // 1 itself is not below 1
+  EXPECT_DOUBLE_EQ(stats.bids.ticks_away.percent_below(2), 25.0);  // 2 itself is not below 2
   EXPECT_EQ(stats.bids.new_best, 1U);
   EXPECT_EQ(stats.bids.missing_better, 0U);
   EXPECT_EQ(stats.bids.depth.percentile(50), 3);
   EXPECT_EQ(stats.asks.changed, 1U);
   EXPECT_EQ(stats.asks.ticks_away.percentile(50), 0);
   EXPECT_EQ(stats.levels_per_message.percentile(50), 5);
-  EXPECT_EQ(stats.off_tick, 0U);
 
   // A delete better than the best is not a new best.
   update.bids = {{104, 0}};
   stats.before(book, update);
   EXPECT_EQ(stats.bids.new_best, 1U);
   EXPECT_EQ(stats.bids.missing_better, 1U);
-
-  update.bids = {{97, 1}};
-  stats.before(book, update);
-  EXPECT_EQ(stats.off_tick, 1U);
 }
 
 }  // namespace

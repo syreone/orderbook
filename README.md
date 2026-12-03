@@ -5,7 +5,7 @@ apostolovluka@gmail.com
 
 A C++20 order book for the Binance spot diff-depth stream.
 
-> Status: correct baseline book with tests. Measurements and optimisation come later.
+> Status: four books behind one interface, all with the same tests. Benchmarks come next.
 
 ## Build and test
 
@@ -37,8 +37,8 @@ which git ignores.
 uv run --locked --script tools/record.py --seconds 1800 BTCUSDT LTCBTC
 ```
 
-It prints the folder it records to. Replay one pair and check it against later snapshots,
-then describe how the market moved:
+It prints the folder it records to. Replay one pair through every book and check it against
+later snapshots, then describe how the market moved and how ladder windows would do:
 
 ```bash
 build/gcc-release/replay data/<start time>/BTCUSDT
@@ -69,8 +69,8 @@ TODO
 
 ## Limitations
 
-- Prices and quantities above 92,233,720,368.54775807 are rejected with an error, because
-  they don't fit in 64 bits at 8 decimals. Some real levels are bigger. See decision 5 in
+- A quantity finer than a thousandth of the pair's step, or a price that is not a whole tick, is
+  rejected with an error. The thousandth is a heuristic. See decision 10 in
   [docs/decisions.md](docs/decisions.md).
 - A snapshot holds at most 7500 levels per side. Binance: "you won't learn the quantities for
   the levels outside of the initial snapshot unless they change."

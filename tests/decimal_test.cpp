@@ -6,10 +6,15 @@
 #include <string_view>
 #include <variant>
 
+#include "orderbook/types.hpp"
+
 namespace {
 
 using orderbook::DecimalError;
+using orderbook::DecimalUnit;
 using orderbook::parse_decimal;
+using orderbook::parse_scaled;
+using orderbook::SymbolSpec;
 
 // The expected values are written by hand, never computed with the code under test.
 void expect_value(std::string_view text, std::int64_t expected) {
@@ -87,9 +92,77 @@ TEST(Decimal, OverflowBoundary) {
   expect_error("99999999999999999999999999999999", DecimalError::Overflow);
 }
 
-TEST(Decimal, RealBttcQuantityDoesNotFit) {
+TEST(Decimal, RealBttcQuantityDoesNotFitAtEightDecimals) {
   // Seen in the BTTCUSDT snapshot on 2026-12-03. See docs/decisions.md.
   expect_error("1205980169260.0", DecimalError::Overflow);
+}
+
+void expect_scaled(std::string_view text, std::int64_t size, std::int64_t expected) {
+  const auto result = parse_scaled(text, DecimalUnit(size));
+  const auto* value = std::get_if<std::int64_t>(&result);
+  ASSERT_NE(value, nullptr) << "rejected: \"" << text << "\" in units of " << size;
+  EXPECT_EQ(*value, expected) << '"' << text << "\" in units of " << size;
+}
+
+void expect_scaled_error(std::string_view text, std::int64_t size, DecimalError expected) {
+  const auto result = parse_scaled(text, DecimalUnit(size));
+  const auto* error = std::get_if<DecimalError>(&result);
+  ASSERT_NE(error, nullptr) << "accepted: \"" << text << "\" in units of " << size;
+  EXPECT_EQ(*error, expected) << '"' << text << "\" in units of " << size;
+}
+
+TEST(Scaled, CountsWholeUnits) {
+  expect_scaled("0", 1'000'000, 0);
+  expect_scaled("0.01", 1'000'000, 1);
+  expect_scaled("96384.12000000", 1'000'000, 9'638'412);
+  expect_scaled("5", 1'000'000, 500);
+  expect_scaled("0.30", 10'000'000, 3);
+  expect_scaled("1.00000000", 1, 100'000'000);
+}
+
+TEST(Scaled, UnitsOfOneAndAbove) {
+  expect_scaled("7", 100'000'000, 7);
+  expect_scaled("7.00000000", 100'000'000, 7);
+  expect_scaled("120.0", 1'000'000'000, 12);
+  expect_scaled_error("125.0", 1'000'000'000, DecimalError::NotAMultiple);
+}
+
+TEST(Scaled, UnitsThatAreNotAPowerOfTen) {
+  expect_scaled("1.75", 25'000'000, 7);  // steps of 0.25
+  expect_scaled("1.75000000", 25'000'000, 7);
+  expect_scaled_error("1.8", 25'000'000, DecimalError::NotAMultiple);
+  expect_scaled_error("1.755", 25'000'000, DecimalError::NotAMultiple);
+}
+
+TEST(Scaled, NeverRounds) {
+  expect_scaled_error("0.001", 1'000'000, DecimalError::NotAMultiple);
+  expect_scaled_error("0.01000001", 1'000'000, DecimalError::NotAMultiple);
+  expect_scaled_error("0.010000000", 1'000'000, DecimalError::TooManyDecimals);
+  expect_scaled_error("1.x0", 1'000'000, DecimalError::Malformed);
+}
+
+TEST(Scaled, OverflowBoundary) {
+  expect_scaled("92233720368547758.07", 1'000'000, INT64_MAX);
+  expect_scaled_error("92233720368547758.08", 1'000'000, DecimalError::Overflow);
+}
+
+TEST(SymbolSpec, QuantityUnitIsAThousandthOfTheStep) {
+  EXPECT_EQ((SymbolSpec{1, 1'000'000'000}.quantity_unit()), 1'000'000);  // 10 -> 0.01
+  EXPECT_EQ((SymbolSpec{1, 10'000'000}.quantity_unit()), 10'000);        // 0.1 -> 0.0001
+  EXPECT_EQ((SymbolSpec{1, 1'000}.quantity_unit()), 1);                  // 0.00001 -> 10^-8
+  EXPECT_EQ((SymbolSpec{1, 100}.quantity_unit()), 1);                    // never finer than that
+  EXPECT_EQ((SymbolSpec{1, 1}.quantity_unit()), 1);
+}
+
+TEST(SymbolSpec, RealBttcQuantityFits) {
+  const SymbolSpec bttc{1, 100'000'000};  // BTTCUSDT: tick 0.00000001, step 1
+  expect_scaled("1205980169260.0", bttc.quantity_unit(), 1'205'980'169'260'000);
+}
+
+TEST(SymbolSpec, QuantityBetweenTwoStepsFits) {
+  const SymbolSpec spec{100, 1'000'000};  // LTCBTC: tick 0.000001, step 0.01
+  expect_scaled("12.34500000", spec.quantity_unit(), 1'234'500);
+  expect_scaled_error("12.34500100", spec.quantity_unit(), DecimalError::NotAMultiple);
 }
 
 }  // namespace

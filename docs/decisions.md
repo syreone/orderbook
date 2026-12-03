@@ -52,9 +52,7 @@ One entry per decision, newest last. Every benchmark number names the command th
   The limit at 8 decimals is about 92.2 billion.
 - **Choice:** reject the whole message in phase 1.
 - **Reason:** an error is better than a silently wrong book.
-- **Must be fixed in phase 3:** in the live client (phase 4), every BTTCUSDT snapshot with such a level
-  would be rejected, so the client would resync forever. Phase 3 has to fix the scaling, with a separate
-  quantity scale or per-symbol scales.
+- **Fixed in phase 3:** decision 10 gives each pair its own units. Decision 1's fixed scale no longer applies.
 
 ## 6. No real market data in the repo
 
@@ -137,3 +135,107 @@ Each change is compared with the book as it was before its message. "Better leve
 the best price on the same side. The later snapshots are compared only at prices both snapshots cover.
 BTCUSDT snapshots are cut at 5000 levels per side, so its real depth and some of its "not in our book"
 deletes are unknown to us.
+
+## 10. Each pair has its own units
+
+- **Options:** whole steps; a thousandth of a step; 128-bit quantities; keep one scale for all pairs.
+- **Numbers:** in recording 20261203T121213Z, 1,285 of the 1,717 levels in the LTCBTC snapshot are not whole
+  steps of 0.01. They need 3 decimals. So do 215 of its update messages. BTCUSDT had none. No price was off
+  its tick in either pair. The command is at the end of this entry.
+- **Choice:** a price is a number of ticks. A quantity is a number of `stepSize / 1000`, but never finer than 10^-8.
+  Values that are not a whole number of units are rejected. Nothing is rounded.
+- **Reason:** whole steps would reject the real LTCBTC snapshot. We think the step used to be 0.001 and old
+  orders stayed in the book, but that is a guess. Binance's rules in `filters.md` are written for orders, and
+  the section does not say that book totals follow them.
+- **The 1000 is a heuristic, not a rule from Binance.** One extra digit would have been enough for LTCBTC. Three
+  leave room for steps that grew more than once. More digits would leave less room for big quantities:
+  with step 1, BTTCUSDT now fits up to about 9.2 quadrillion, and decision 5's value is 1.2 trillion.
+- **If 1000 is too small one day:** the message is rejected with `NotAMultiple` and the pair can't be followed.
+  The book is never silently wrong. The fix is to change the number in `SymbolSpec::quantity_unit()`.
+  A tick that becomes coarser could cause the same for old prices. We saw none.
+- **Rejected: 128-bit quantities** with one fixed scale. They would be correct for any quantity Binance can send,
+  with no heuristic. But a level would grow from 16 to 32 bytes, twice the memory, because of alignment.
+  The ladder's quantity array would also double, from 8 to 16 bytes per slot.
+- **For phase 4:** a number error (`NotAMultiple`, `TooManyDecimals`, `Overflow`) is a data error, not a gap.
+  A new snapshot would contain the same number, so resyncing can't fix it. The live client must stop that pair
+  with a clear error and must not loop. Only sequence gaps trigger a resync. Today `decode` returns only
+  true or false, so phase 4 must also make it say which kind of error it was.
+
+```bash
+python3 - data/20261203T121213Z/LTCBTC <<'EOF'
+import json, sys
+from decimal import Decimal
+folder = sys.argv[1] + "/"
+rules = json.load(open(folder + "exchange_info.json"))["symbols"][0]["filters"]
+sizes = {rule["filterType"]: rule for rule in rules}
+tick = Decimal(sizes["PRICE_FILTER"]["tickSize"])
+step = Decimal(sizes["LOT_SIZE"]["stepSize"])
+snapshot = json.load(open(folder + "snapshot.json"))
+updates = [json.loads(line) for line in open(folder + "updates.jsonl")]
+messages = [snapshot["bids"] + snapshot["asks"]] + [u["b"] + u["a"] for u in updates]
+off = [[q for _, q in m if Decimal(q) % step] for m in messages]
+print("snapshot levels off the step:", len(off[0]), "of", len(messages[0]))
+print("updates with such a level:", sum(map(bool, off[1:])))
+print("most decimals needed:", max((len(q.rstrip("0").split(".")[1]) for m in off for q in m), default=0))
+print("prices off the tick:", sum(Decimal(p) % tick != 0 for m in messages for p, _ in m))
+EOF
+```
+
+## 11. Three more books to compare
+
+- **Options:** PoolMapBook, VectorBook, LadderBook, next to the baseline MapBook.
+- **Numbers:** speed is measured later, in PR 3b. Here they only have to be right. On both recordings every book
+  matches 5 of 5 later snapshots and ends equal to MapBook (`build/gcc-release/replay data/20261203T121213Z/BTCUSDT`,
+  and the same with LTCBTC).
+- **Choice:** build all three behind the `Book` concept. The default is picked in 3b, from measurements.
+- **Reason:** each one answers a question. PoolMapBook has the same tree as MapBook but its memory comes from a pool,
+  so the difference between the two shows the cost of allocation. VectorBook has no tree, but adding or deleting
+  moves every better level. LadderBook finds a level without searching, but needs a window and a fallback.
+- **The vector and the ladder share code for both sides:** a "key" is a price turned so that smaller is better.
+
+## 12. The ladder has 65,536 ticks per side
+
+- **Options:** windows from 1,024 to 262,144 ticks.
+- **Numbers:** BTCUSDT, bids / asks (`build/gcc-release/measure data/20261203T121213Z/BTCUSDT`).
+  The sizes are 8 bytes per tick and side.
+
+| Ticks | Updates inside the window | Recentres in 30 min | Quantity arrays, both sides |
+|---|---|---|---|
+| 1,024 | 22.5% / 26.2% | 7754 / 7804 | 16 KiB |
+| 8,192 | 77.7% / 80.9% | 1702 / 1716 | 128 KiB |
+| 32,768 | 92.9% / 95.6% | 217 / 233 | 512 KiB |
+| 65,536 | 94.3% / 97.1% | 65 / 67 | 1 MiB |
+| 131,072 | 95.3% / 97.9% | 24 / 23 | 2 MiB |
+| 262,144 | 95.8% / 99.0% | 7 / 6 | 4 MiB |
+
+- LTCBTC has all its updates inside and no recentres, for every size above.
+- **Choice:** 65,536. Levels outside it go to a sorted vector, the same one VectorBook uses.
+- **Reason:** doubling it costs 1 MiB and gains 1.0 point on bids and 0.8 on asks. It is a template parameter,
+  so 3b can time other sizes. This table doesn't show that 65,536 is the fastest.
+- **Cost:** 1 MiB for any pair, plus about 16 KiB for the bitmap. LTCBTC's 1,717 levels would need about 27 KiB
+  in a vector.
+- **Fallback, BTCUSDT bids / asks:** it handled 5.7% / 2.9% of updates. At the end it held 6783 of 8130 / 5930 of 6686
+  levels (`replay`, as in decision 11). So most levels sit far away, but few updates go there.
+- **Recentring:** at the end of a message, if the best price is outside the 1/8 to 1/2 part of the window, the window
+  moves so that the best is at 1/4. Levels that stay inside are not moved: a price always has the same slot,
+  its key modulo the window size. Tested with a drift of 2000 ticks up and down on a 64-tick window.
+
+## 13. Quantity changes allocate nothing in any book
+
+- **Options:** count by replacing `new`; trust the design.
+- **Numbers:** `build/gcc-release/tests/allocation_tests`, calls to `new`, with GCC 15.2's standard library. The book starts
+  with 2000 levels per side.
+
+| | MapBook | PoolMapBook | VectorBook | LadderBook |
+|---|---|---|---|---|
+| 12,000 quantity changes | 0 | 0 | 0 | 0 |
+| 1000 new levels | 1000 | 0 | 1 | 1 |
+| Deleting them | 0 | 0 | 0 | 0 |
+| Adding them again | 1000 | 0 | 0 | 0 |
+| Loading the snapshot | 4000 | 9 | 4 | 4 |
+
+- **Choice:** the test requires 0 for quantity changes and for deleting a missing level. The rest is a report.
+- **Reason:** all memory comes from `new`, including the pool's, so nothing is missed.
+- **Careful with the 0 for PoolMapBook:** its pool had spare room left from loading the snapshot.
+  It takes memory in large chunks, so a bigger burst of new levels would allocate too.
+  The 1 of the vector and the ladder is a vector growing.

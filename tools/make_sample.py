@@ -76,7 +76,8 @@ def main():
             save(f"check_{number // 200}.json", json.dumps(snapshot(bids, asks, last)))
     save("updates.jsonl", "\n".join(lines))
     tick = {"filterType": "PRICE_FILTER", "tickSize": "0.01000000"}
-    save("exchange_info.json", json.dumps({"symbols": [{"filters": [tick]}]}))
+    step = {"filterType": "LOT_SIZE", "stepSize": "0.00100000"}
+    save("exchange_info.json", json.dumps({"symbols": [{"filters": [tick, step]}]}))
 
 
 main()

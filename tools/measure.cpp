@@ -4,7 +4,9 @@
 #include <cstdio>
 #include <string>
 
+#include "ladder_stats.hpp"
 #include "market_stats.hpp"
+#include "orderbook/ladder_book.hpp"
 #include "orderbook/map_book.hpp"
 #include "orderbook/replay.hpp"
 
@@ -40,20 +42,31 @@ void print(const char* name, const SideStats& side) {
               side.depth.percentile(0), side.depth.percentile(50), side.depth.percentile(100));
 }
 
+// Replays one ladder with 2^WindowBits ticks per side.
+template <int WindowBits>
+void print_window(const Recording& recording) {
+  LadderBook<WindowBits> book;
+  LadderStats stats;
+  replay(recording, book, stats);
+  std::printf("  %8zu  %13.1f%% %13.1f%%  %9zu %9zu\n", std::size_t{1} << WindowBits,
+              100 - stats.bid_fallback_percent(), 100 - stats.ask_fallback_percent(),
+              book.bid_side().recentres(), book.ask_side().recentres());
+}
+
 int run(const char* folder) {
   RawRecording raw;
   Recording recording;
-  Price tick = 0;
+  SymbolSpec spec;
   auto error = read_recording(folder, raw);
-  if (!error) error = decode_recording(JsonDecoder{}, raw, recording);
-  if (!error) error = read_tick_size(folder, tick);
+  if (!error) error = read_symbol_spec(folder, spec);
+  if (!error) error = decode_recording(JsonDecoder(spec), raw, recording);
   if (error) {
     std::printf("error: %s\n", error->c_str());
     return 1;
   }
 
   MapBook book;
-  MarketStats stats(tick);
+  MarketStats stats;
   const ReplayResult result = replay(recording, book, stats);
   if (result.status != ReplayStatus::Finished) {
     std::printf("error: the replay stopped early, run the replay tool for details\n");
@@ -65,7 +78,14 @@ int run(const char* folder) {
               stats.levels_per_message.percentile(100));
   print("bids", stats.bids);
   print("asks", stats.asks);
-  std::printf("prices off the tick: %zu\n", stats.off_tick);
+  std::printf("ladder windows, bids / asks\n");
+  std::printf("     ticks  updates inside the window      recentres\n");
+  print_window<10>(recording);
+  print_window<13>(recording);
+  print_window<15>(recording);
+  print_window<16>(recording);
+  print_window<17>(recording);
+  print_window<18>(recording);
   return 0;
 }
 

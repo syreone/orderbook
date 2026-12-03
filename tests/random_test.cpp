@@ -7,13 +7,11 @@
 #include <vector>
 
 #include "book_levels.hpp"
-#include "orderbook/map_book.hpp"
+#include "books.hpp"
 #include "reference_book.hpp"
 
 namespace orderbook::test {
 namespace {
-
-using Books = ::testing::Types<MapBook>;
 
 constexpr int kSteps = 5'000;
 constexpr int kSnapshotEvery = 300;

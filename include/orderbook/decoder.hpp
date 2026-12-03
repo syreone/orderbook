@@ -2,6 +2,7 @@
 
 #include <string_view>
 
+#include "orderbook/decimal.hpp"
 #include "orderbook/messages.hpp"
 
 namespace orderbook {
@@ -15,11 +16,19 @@ class Decoder {
   virtual bool decode(std::string_view json, DepthUpdate& out) const = 0;
 };
 
-// Reads the JSON with nlohmann/json and the numbers with parse_decimal.
+// Reads the JSON with nlohmann/json and the numbers with parse_scaled. One decoder is for
+// one pair, because the pair's SymbolSpec decides what a price and a quantity mean.
 class JsonDecoder final : public Decoder {
  public:
+  explicit JsonDecoder(const SymbolSpec& spec)
+      : price_unit_(spec.tick_size), quantity_unit_(spec.quantity_unit()) {}
+
   bool decode(std::string_view json, DepthSnapshot& out) const override;
   bool decode(std::string_view json, DepthUpdate& out) const override;
+
+ private:
+  DecimalUnit price_unit_;
+  DecimalUnit quantity_unit_;
 };
 
 }  // namespace orderbook

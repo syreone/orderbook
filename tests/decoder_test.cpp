@@ -16,11 +16,14 @@ using orderbook::Level;
 
 using Levels = std::vector<Level>;
 
+// Both units are 10^-8, so the expected numbers are easy to read.
+constexpr orderbook::SymbolSpec kSpec{1, 1000};
+
 // EXPECT_NO_THROW is there because the JSON library throws on wrong types unless
 // our code checks them first.
 template <class Message>
 void expect_rejected(const std::string& json) {
-  const JsonDecoder decoder;
+  const JsonDecoder decoder(kSpec);
   Message out;
   bool ok = true;
   EXPECT_NO_THROW(ok = decoder.decode(json, out)) << json;
@@ -66,7 +69,7 @@ const std::vector<std::string> kBadStrings = {"null", "true", "1", "[]", "{}"};
 
 // web-socket-streams.md, "Diff. Depth Stream", with its comments removed.
 TEST(Decoder, BinanceUpdateExample) {
-  const JsonDecoder decoder;
+  const JsonDecoder decoder(kSpec);
   DepthUpdate out;
   ASSERT_TRUE(decoder.decode(R"({
     "e": "depthUpdate", "E": 1672515782136, "s": "BNBBTC", "U": 157, "u": 160,
@@ -82,7 +85,7 @@ TEST(Decoder, BinanceUpdateExample) {
 
 // rest-api.md, "Order book", with its comments removed.
 TEST(Decoder, BinanceSnapshotExample) {
-  const JsonDecoder decoder;
+  const JsonDecoder decoder(kSpec);
   DepthSnapshot out;
   ASSERT_TRUE(decoder.decode(R"({
     "lastUpdateId": 1027024,
@@ -95,7 +98,7 @@ TEST(Decoder, BinanceSnapshotExample) {
 }
 
 TEST(Decoder, MissingIdsAndUnknownFieldsAreAccepted) {
-  const JsonDecoder decoder;
+  const JsonDecoder decoder(kSpec);
   DepthUpdate update;
   ASSERT_TRUE(
       decoder.decode(R"({"e":"depthUpdate","s":"X","b":[],"a":[],"new":{"x":[1]}})", update));
@@ -108,14 +111,14 @@ TEST(Decoder, MissingIdsAndUnknownFieldsAreAccepted) {
 }
 
 TEST(Decoder, KeepsTheLargestId) {
-  const JsonDecoder decoder;
+  const JsonDecoder decoder(kSpec);
   DepthSnapshot out;
   ASSERT_TRUE(decoder.decode(R"({"lastUpdateId":18446744073709551615,"bids":[],"asks":[]})", out));
   EXPECT_EQ(out.last_update_id, UINT64_MAX);
 }
 
 TEST(Decoder, DecodeClearsTheOutputFirst) {
-  const JsonDecoder decoder;
+  const JsonDecoder decoder(kSpec);
   const DepthUpdate used_update{1, 2, "OLD", {{1, 1}}, {{2, 2}}};
   const DepthSnapshot used_snapshot{1, {{1, 1}}, {{2, 2}}};
 
@@ -186,6 +189,19 @@ TEST(Decoder, RejectsMissingFieldsAndOtherEvents) {
   expect_rejected<DepthUpdate>(R"({"e":"trade","s":"X","b":[],"a":[]})");
   expect_rejected<DepthSnapshot>(R"({"bids":[]})");
   expect_rejected<DepthSnapshot>(R"({"asks":[]})");
+}
+
+TEST(JsonDecoder, UsesTheUnitsOfThePair) {
+  const JsonDecoder bttc(orderbook::SymbolSpec{1, 100'000'000});
+  DepthSnapshot out;
+  ASSERT_TRUE(bttc.decode(R"({"bids":[["0.00000030","1205980169260.0"]],"asks":[]})", out));
+  EXPECT_EQ(out.bids, (Levels{{30, 1'205'980'169'260'000}}));
+
+  const JsonDecoder cents(orderbook::SymbolSpec{1'000'000, 1'000'000});
+  EXPECT_TRUE(cents.decode(R"({"bids":[["1.01","0.015"]],"asks":[]})", out));
+  EXPECT_EQ(out.bids, (Levels{{101, 1500}}));
+  EXPECT_FALSE(cents.decode(R"({"bids":[["1.015","1"]],"asks":[]})", out));
+  EXPECT_FALSE(cents.decode(R"({"bids":[["1.01","0.000001"]],"asks":[]})", out));
 }
 
 }  // namespace

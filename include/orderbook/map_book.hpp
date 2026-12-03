@@ -11,9 +11,16 @@
 
 namespace orderbook {
 
-// The baseline: one std::map per side, ordered so that begin() is the best price.
-class MapBook {
+// One map per side, ordered so that begin() is the best price. The map types are parameters,
+// so that MapBook and PoolMapBook differ only in where their memory comes from.
+template <class Bids, class Asks>
+class MapSides {
  public:
+  MapSides() = default;
+
+  template <class Allocator>
+  explicit MapSides(const Allocator& allocator) : bids_(allocator), asks_(allocator) {}
+
   // A snapshot is the whole known book, so the old levels are dropped.
   void apply(const DepthSnapshot& snapshot) {
     bids_.clear();
@@ -68,9 +75,12 @@ class MapBook {
     return Level{price, quantity};
   }
 
-  std::map<Price, Quantity, std::greater<>> bids_;
-  std::map<Price, Quantity> asks_;
+  Bids bids_;
+  Asks asks_;
 };
+
+// The baseline: plain std::map, which asks `new` for every level.
+using MapBook = MapSides<std::map<Price, Quantity, std::greater<>>, std::map<Price, Quantity>>;
 
 static_assert(Book<MapBook>);
 

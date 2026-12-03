@@ -11,11 +11,31 @@
 namespace orderbook {
 namespace {
 
+using Json = nlohmann::json;
+
 bool read_file(const std::filesystem::path& path, std::string& out) {
   std::ifstream file(path, std::ios::binary);
   if (!file) return false;
   out.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
   return !file.bad();
+}
+
+// Finds one value in exchangeInfo's list of filters. A step of 0 means "no rule"
+// (Binance filters.md, "PRICE_FILTER"). Then we don't know the unit, so it is an error.
+bool read_step(const Json& filters, const char* type, const char* key, std::int64_t& out) {
+  for (const Json& filter : filters) {
+    if (!filter.is_object()) return false;
+    const auto name = filter.find("filterType");
+    if (name == filter.end() || *name != type) continue;
+    const auto step = filter.find(key);
+    if (step == filter.end() || !step->is_string()) return false;
+    const auto result = parse_decimal(step->get_ref<const std::string&>());
+    const auto* number = std::get_if<std::int64_t>(&result);
+    if (number == nullptr || *number == 0) return false;
+    out = *number;
+    return true;
+  }
+  return false;
 }
 
 }  // namespace
@@ -62,30 +82,23 @@ std::optional<std::string> decode_recording(const Decoder& decoder, const RawRec
   return std::nullopt;
 }
 
-std::optional<std::string> read_tick_size(const std::filesystem::path& folder, Price& out) {
-  const char* const error = "can't read the tick size from exchange_info.json";
+std::optional<std::string> read_symbol_spec(const std::filesystem::path& folder, SymbolSpec& out) {
+  const char* const error = "can't read the price and quantity steps from exchange_info.json";
   std::string text;
   if (!read_file(folder / "exchange_info.json", text)) return error;
 
   // Checked step by step, because nlohmann throws when a value has the wrong type.
-  using Json = nlohmann::json;
   const Json info = Json::parse(text, nullptr, false);
   const Json::json_pointer path("/symbols/0/filters");
   if (!info.is_object() || !info.contains(path)) return error;
-  // Binance filters.md, "PRICE_FILTER": tickSize is the step prices move in.
-  for (const Json& filter : info.at(path)) {
-    if (!filter.is_object()) return error;
-    const auto type = filter.find("filterType");
-    if (type == filter.end() || *type != "PRICE_FILTER") continue;
-    const auto tick = filter.find("tickSize");
-    if (tick == filter.end() || !tick->is_string()) return error;
-    const auto result = parse_decimal(tick->get_ref<const std::string&>());
-    const auto* number = std::get_if<std::int64_t>(&result);
-    if (number == nullptr || *number == 0) return error;
-    out = *number;
-    return std::nullopt;
+  const Json& filters = info.at(path);
+  SymbolSpec spec;
+  if (!read_step(filters, "PRICE_FILTER", "tickSize", spec.tick_size) ||
+      !read_step(filters, "LOT_SIZE", "stepSize", spec.step_size)) {
+    return error;
   }
-  return error;
+  out = spec;
+  return std::nullopt;
 }
 
 }  // namespace orderbook

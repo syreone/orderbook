@@ -60,8 +60,6 @@ struct SideStats {
 // Watches a replay. Every level is compared with the book as it was before its message.
 class MarketStats {
  public:
-  explicit MarketStats(Price tick) : tick_(tick) {}
-
   template <Book B>
   void before(const B& book, const DepthUpdate& update) {
     levels_per_message.add(static_cast<std::int64_t>(update.bids.size() + update.asks.size()));
@@ -79,7 +77,6 @@ class MarketStats {
   SideStats bids;
   SideStats asks;
   Counts levels_per_message;
-  std::size_t off_tick = 0;  // prices that are not a whole number of ticks from the best
 
  private:
   // Bid prices are negated, so on both sides smaller is better and `prices` is sorted.
@@ -98,13 +95,10 @@ class MarketStats {
       side.levels_away.add(place - prices.begin());
       if (prices.empty()) continue;  // no best price to measure from
       const Price distance = price - prices.front();
-      if (distance % tick_ != 0) ++off_tick;
-      side.ticks_away.add(distance / tick_);
+      side.ticks_away.add(distance);  // prices are ticks already
       if (distance < 0) ++(level.quantity == 0 ? side.missing_better : side.new_best);
     }
   }
-
-  Price tick_;
 };
 
 }  // namespace orderbook

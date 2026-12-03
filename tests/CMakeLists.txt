@@ -15,6 +15,7 @@ add_executable(orderbook_tests
   build_info_test.cpp
   decimal_test.cpp
   decoder_test.cpp
+  ladder_test.cpp
   random_test.cpp
   replay_test.cpp
   sample_test.cpp
@@ -25,3 +26,8 @@ target_include_directories(orderbook_tests PRIVATE ${PROJECT_SOURCE_DIR}/tools)
 target_compile_definitions(orderbook_tests PRIVATE
   SAMPLE_RECORDING="${CMAKE_CURRENT_SOURCE_DIR}/sample_recording")
 gtest_discover_tests(orderbook_tests)
+
+# Separate, because it replaces new and delete for the whole program.
+add_executable(allocation_tests allocation_test.cpp)
+target_link_libraries(allocation_tests PRIVATE orderbook orderbook_warnings GTest::gtest_main)
+gtest_discover_tests(allocation_tests)
