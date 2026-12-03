@@ -148,4 +148,4 @@ TODO
 
 ## Time spent
 
-TODO(Luka)
+03.12.2026 ~5 hours
