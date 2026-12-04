@@ -19,27 +19,31 @@ Json parse(std::string_view text) {
   return Json::parse(text, nullptr, false);
 }
 
-bool read_number(const Json& value, const DecimalUnit& unit, std::int64_t& out) {
+// `error` is set only when a number is rejected, so the caller can say which kind it was.
+bool read_number(const Json& value, const DecimalUnit& unit, std::int64_t& out,
+                 DecodeStatus& error) {
   // Binance sends numbers as strings. A bare JSON number would already have
   // gone through a float inside the library, so it is rejected.
   if (!value.is_string()) return false;
   const auto result = parse_scaled(value.get_ref<const std::string&>(), unit);
-  const auto* number = std::get_if<std::int64_t>(&result);
-  if (number == nullptr) return false;
-  out = *number;
+  if (const auto* failure = std::get_if<DecimalError>(&result)) {
+    error = to_decode_status(*failure);
+    return false;
+  }
+  out = std::get<std::int64_t>(result);
   return true;
 }
 
 bool read_levels(const Json& object, const char* key, const DecimalUnit& price_unit,
-                 const DecimalUnit& quantity_unit, std::vector<Level>& out) {
+                 const DecimalUnit& quantity_unit, std::vector<Level>& out, DecodeStatus& error) {
   const auto levels = object.find(key);
   if (levels == object.end() || !levels->is_array()) return false;
   out.reserve(levels->size());
   for (const Json& entry : *levels) {
     if (!entry.is_array() || entry.size() != 2) return false;
     Level level;
-    if (!read_number(entry[0], price_unit, level.price) ||
-        !read_number(entry[1], quantity_unit, level.quantity)) {
+    if (!read_number(entry[0], price_unit, level.price, error) ||
+        !read_number(entry[1], quantity_unit, level.quantity, error)) {
       return false;
     }
     out.push_back(level);
@@ -65,18 +69,21 @@ bool read_string(const Json& object, const char* key, std::string& out) {
 
 }  // namespace
 
-bool JsonDecoder::decode(std::string_view json, DepthSnapshot& out) const {
+DecodeResult JsonDecoder::decode(std::string_view json, DepthSnapshot& out) const {
   out.last_update_id.reset();
   out.bids.clear();
   out.asks.clear();
 
   const Json message = parse(json);
-  return message.is_object() && read_optional_id(message, "lastUpdateId", out.last_update_id) &&
-         read_levels(message, "bids", price_unit_, quantity_unit_, out.bids) &&
-         read_levels(message, "asks", price_unit_, quantity_unit_, out.asks);
+  DecodeStatus error = DecodeStatus::Malformed;
+  const bool ok = message.is_object() &&
+                  read_optional_id(message, "lastUpdateId", out.last_update_id) &&
+                  read_levels(message, "bids", price_unit_, quantity_unit_, out.bids, error) &&
+                  read_levels(message, "asks", price_unit_, quantity_unit_, out.asks, error);
+  return {ok ? DecodeStatus::Ok : error};
 }
 
-bool JsonDecoder::decode(std::string_view json, DepthUpdate& out) const {
+DecodeResult JsonDecoder::decode(std::string_view json, DepthUpdate& out) const {
   out.first_update_id.reset();
   out.final_update_id.reset();
   out.symbol.clear();
@@ -84,13 +91,19 @@ bool JsonDecoder::decode(std::string_view json, DepthUpdate& out) const {
   out.asks.clear();
 
   const Json message = parse(json);
+  if (!message.is_object()) return {DecodeStatus::Malformed};
   std::string event;
-  return message.is_object() && read_string(message, "e", event) && event == "depthUpdate" &&
-         read_string(message, "s", out.symbol) &&
-         read_optional_id(message, "U", out.first_update_id) &&
-         read_optional_id(message, "u", out.final_update_id) &&
-         read_levels(message, "b", price_unit_, quantity_unit_, out.bids) &&
-         read_levels(message, "a", price_unit_, quantity_unit_, out.asks);
+  if (!read_string(message, "e", event)) return {DecodeStatus::Malformed};
+  // web-socket-streams.md, "Server Shutdown": the same connection can also carry
+  // {"e":"serverShutdown",...}. The caller decides what to do with it.
+  if (event != "depthUpdate") return {DecodeStatus::OtherEvent};
+  DecodeStatus error = DecodeStatus::Malformed;
+  const bool ok = read_string(message, "s", out.symbol) &&
+                  read_optional_id(message, "U", out.first_update_id) &&
+                  read_optional_id(message, "u", out.final_update_id) &&
+                  read_levels(message, "b", price_unit_, quantity_unit_, out.bids, error) &&
+                  read_levels(message, "a", price_unit_, quantity_unit_, out.asks, error);
+  return {ok ? DecodeStatus::Ok : error};
 }
 
 }  // namespace orderbook

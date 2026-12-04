@@ -12,6 +12,7 @@
 
 namespace {
 
+using orderbook::DecodeStatus;
 using orderbook::DepthSnapshot;
 using orderbook::DepthUpdate;
 using orderbook::JsonDecoder;
@@ -30,7 +31,7 @@ void expect_rejected(const std::string& json) {
   const Decoder decoder(kSpec);
   Message out;
   bool ok = true;
-  EXPECT_NO_THROW(ok = decoder.decode(json, out)) << json;
+  EXPECT_NO_THROW(ok = static_cast<bool>(decoder.decode(json, out))) << json;
   EXPECT_FALSE(ok) << json;
 }
 
@@ -248,6 +249,53 @@ TYPED_TEST(DecoderTest, UsesTheUnitsOfThePair) {
   EXPECT_EQ(out.bids, (Levels{{101, 1500}}));
   EXPECT_FALSE(cents.decode(R"({"bids":[["1.015","1"]],"asks":[]})", out));
   EXPECT_FALSE(cents.decode(R"({"bids":[["1.01","0.000001"]],"asks":[]})", out));
+}
+
+// The live client stops a pair on a number error but resyncs or reconnects on other
+// problems, so the kind of error matters (docs/decisions.md, decision 10).
+TYPED_TEST(DecoderTest, SaysWhichErrorItHit) {
+  // Ticks of 0.01, quantity units of 10^-5 (a step of 0.01, divided by 1000).
+  const TypeParam decoder(orderbook::SymbolSpec{1'000'000, 1'000'000});
+  const auto update = [&](const std::string& levels) {
+    DepthUpdate out;
+    return decoder
+        .decode(R"({"e":"depthUpdate","s":"X","U":1,"u":2,"b":)" + levels + R"(,"a":[]})", out)
+        .status;
+  };
+  const auto snapshot = [&](const std::string& levels) {
+    DepthSnapshot out;
+    return decoder.decode(R"({"lastUpdateId":1,"bids":[],"asks":)" + levels + "}", out).status;
+  };
+
+  EXPECT_EQ(update(R"([["1.01","2"]])"), DecodeStatus::Ok);
+  EXPECT_EQ(update(R"([["1.015","2"]])"), DecodeStatus::NotAMultiple);
+  EXPECT_EQ(update(R"([["1.01","0.000001"]])"), DecodeStatus::NotAMultiple);
+  EXPECT_EQ(update(R"([["1.01","0.000000001"]])"), DecodeStatus::TooManyDecimals);
+  EXPECT_EQ(update(R"([["1.01","99999999999999999999"]])"), DecodeStatus::Overflow);
+  EXPECT_EQ(update(R"([["-1","2"]])"), DecodeStatus::Malformed);
+  EXPECT_EQ(update(R"([[1,"2"]])"), DecodeStatus::Malformed);
+
+  EXPECT_EQ(snapshot(R"([["1.01","2"]])"), DecodeStatus::Ok);
+  EXPECT_EQ(snapshot(R"([["1.015","2"]])"), DecodeStatus::NotAMultiple);
+  EXPECT_EQ(snapshot(R"([["1.01","0.000000001"]])"), DecodeStatus::TooManyDecimals);
+  EXPECT_EQ(snapshot(R"([["99999999999999999999","2"]])"), DecodeStatus::Overflow);
+  EXPECT_EQ(snapshot("[[]]"), DecodeStatus::Malformed);
+
+  DepthUpdate out;
+  EXPECT_EQ(decoder.decode("{", out).status, DecodeStatus::Malformed);
+  EXPECT_EQ(decoder.decode(R"({"s":"X","b":[],"a":[]})", out).status, DecodeStatus::Malformed);
+}
+
+// web-socket-streams.md, "Server Shutdown". The client reconnects on it instead of stopping.
+TYPED_TEST(DecoderTest, ReportsOtherEvents) {
+  const TypeParam decoder(kSpec);
+  DepthUpdate out;
+  EXPECT_EQ(decoder.decode(R"({"e":"serverShutdown","E":1,"T":2})", out).status,
+            DecodeStatus::OtherEvent);
+  EXPECT_EQ(decoder.decode(R"({"e":"trade","s":"X","b":[],"a":[]})", out).status,
+            DecodeStatus::OtherEvent);
+  EXPECT_EQ(decoder.decode(R"({"e":1,"s":"X","b":[],"a":[]})", out).status,
+            DecodeStatus::Malformed);
 }
 
 }  // namespace

@@ -32,19 +32,23 @@ struct SimdjsonDecoder::Parser {
 
 namespace {
 
-bool read_number(ondemand::value value, const DecimalUnit& unit, std::int64_t& out) {
+// `error` is set only when a number is rejected, so the caller can say which kind it was.
+bool read_number(ondemand::value value, const DecimalUnit& unit, std::int64_t& out,
+                 DecodeStatus& error) {
   std::string_view text;
   if (value.get_string().get(text) != simdjson::SUCCESS) return false;
   const auto result = parse_scaled(text, unit);
-  const auto* number = std::get_if<std::int64_t>(&result);
-  if (number == nullptr) return false;
-  out = *number;
+  if (const auto* failure = std::get_if<DecimalError>(&result)) {
+    error = to_decode_status(*failure);
+    return false;
+  }
+  out = std::get<std::int64_t>(result);
   return true;
 }
 
 // One [price, quantity] pair of strings.
 bool read_level(ondemand::value value, const DecimalUnit& price_unit,
-                const DecimalUnit& quantity_unit, Level& out) {
+                const DecimalUnit& quantity_unit, Level& out, DecodeStatus& error) {
   ondemand::array entry;
   if (value.get_array().get(entry) != simdjson::SUCCESS) return false;
   int count = 0;
@@ -52,9 +56,9 @@ bool read_level(ondemand::value value, const DecimalUnit& price_unit,
     ondemand::value number;
     if (element.get(number) != simdjson::SUCCESS) return false;
     if (count == 0) {
-      if (!read_number(number, price_unit, out.price)) return false;
+      if (!read_number(number, price_unit, out.price, error)) return false;
     } else if (count == 1) {
-      if (!read_number(number, quantity_unit, out.quantity)) return false;
+      if (!read_number(number, quantity_unit, out.quantity, error)) return false;
     } else {
       return false;
     }
@@ -64,7 +68,7 @@ bool read_level(ondemand::value value, const DecimalUnit& price_unit,
 }
 
 bool read_levels(ondemand::value value, const DecimalUnit& price_unit,
-                 const DecimalUnit& quantity_unit, std::vector<Level>& out) {
+                 const DecimalUnit& quantity_unit, std::vector<Level>& out, DecodeStatus& error) {
   out.clear();  // if a key comes twice, the last one counts, as in JsonDecoder
   ondemand::array levels;
   if (value.get_array().get(levels) != simdjson::SUCCESS) return false;
@@ -72,7 +76,7 @@ bool read_levels(ondemand::value value, const DecimalUnit& price_unit,
     ondemand::value entry;
     Level level;
     if (element.get(entry) != simdjson::SUCCESS ||
-        !read_level(entry, price_unit, quantity_unit, level)) {
+        !read_level(entry, price_unit, quantity_unit, level, error)) {
       return false;
     }
     out.push_back(level);
@@ -115,25 +119,31 @@ SimdjsonDecoder::~SimdjsonDecoder() = default;
 
 std::string SimdjsonDecoder::implementation() { return simdjson::builtin_implementation()->name(); }
 
-bool SimdjsonDecoder::decode(std::string_view json, DepthSnapshot& out) const {
+DecodeResult SimdjsonDecoder::decode(std::string_view json, DepthSnapshot& out) const {
   out.last_update_id.reset();
   out.bids.clear();
   out.asks.clear();
 
   ondemand::document document;
-  if (!parser_->start(json, document)) return false;
+  if (!parser_->start(json, document)) return {DecodeStatus::Malformed};
+  DecodeStatus error = DecodeStatus::Malformed;
   bool bids = false;
   bool asks = false;
   const auto read = [&](std::string_view key, ondemand::value& value) {
     if (key == "lastUpdateId") return read_id(value, out.last_update_id);
-    if (key == "bids") return bids = read_levels(value, price_unit_, quantity_unit_, out.bids);
-    if (key == "asks") return asks = read_levels(value, price_unit_, quantity_unit_, out.asks);
+    if (key == "bids") {
+      return bids = read_levels(value, price_unit_, quantity_unit_, out.bids, error);
+    }
+    if (key == "asks") {
+      return asks = read_levels(value, price_unit_, quantity_unit_, out.asks, error);
+    }
     return true;
   };
-  return for_each_field(document, read) && bids && asks;
+  const bool ok = for_each_field(document, read) && bids && asks;
+  return {ok ? DecodeStatus::Ok : error};
 }
 
-bool SimdjsonDecoder::decode(std::string_view json, DepthUpdate& out) const {
+DecodeResult SimdjsonDecoder::decode(std::string_view json, DepthUpdate& out) const {
   out.first_update_id.reset();
   out.final_update_id.reset();
   out.symbol.clear();
@@ -141,7 +151,8 @@ bool SimdjsonDecoder::decode(std::string_view json, DepthUpdate& out) const {
   out.asks.clear();
 
   ondemand::document document;
-  if (!parser_->start(json, document)) return false;
+  if (!parser_->start(json, document)) return {DecodeStatus::Malformed};
+  DecodeStatus error = DecodeStatus::Malformed;
   bool event = false;
   bool symbol = false;
   bool bids = false;
@@ -149,7 +160,11 @@ bool SimdjsonDecoder::decode(std::string_view json, DepthUpdate& out) const {
   const auto read = [&](std::string_view key, ondemand::value& value) {
     if (key == "e") {
       std::string_view text;
-      return event = value.get_string().get(text) == simdjson::SUCCESS && text == "depthUpdate";
+      if (value.get_string().get(text) != simdjson::SUCCESS) return false;
+      // web-socket-streams.md, "Server Shutdown": the same connection can also carry
+      // {"e":"serverShutdown",...}. The caller decides what to do with it.
+      if (text != "depthUpdate") error = DecodeStatus::OtherEvent;
+      return event = text == "depthUpdate";
     }
     if (key == "s") {
       std::string_view text;
@@ -159,11 +174,12 @@ bool SimdjsonDecoder::decode(std::string_view json, DepthUpdate& out) const {
     }
     if (key == "U") return read_id(value, out.first_update_id);
     if (key == "u") return read_id(value, out.final_update_id);
-    if (key == "b") return bids = read_levels(value, price_unit_, quantity_unit_, out.bids);
-    if (key == "a") return asks = read_levels(value, price_unit_, quantity_unit_, out.asks);
+    if (key == "b") return bids = read_levels(value, price_unit_, quantity_unit_, out.bids, error);
+    if (key == "a") return asks = read_levels(value, price_unit_, quantity_unit_, out.asks, error);
     return true;
   };
-  return for_each_field(document, read) && event && symbol && bids && asks;
+  const bool ok = for_each_field(document, read) && event && symbol && bids && asks;
+  return {ok ? DecodeStatus::Ok : error};
 }
 
 }  // namespace orderbook

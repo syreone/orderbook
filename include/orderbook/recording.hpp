@@ -1,8 +1,10 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "orderbook/decoder.hpp"
@@ -32,5 +34,9 @@ std::optional<std::string> decode_recording(const Decoder& decoder, const RawRec
 
 // The pair's price and quantity steps, from exchange_info.json.
 std::optional<std::string> read_symbol_spec(const std::filesystem::path& folder, SymbolSpec& out);
+// The same from the text of GET /api/v3/exchangeInfo?symbol=..., for the live client.
+std::optional<std::string> parse_symbol_spec(std::string_view exchange_info, SymbolSpec& out);
+// The REQUEST_WEIGHT limit per minute, or nothing if exchangeInfo doesn't list one.
+std::optional<std::int64_t> parse_weight_per_minute(std::string_view exchange_info);
 
 }  // namespace orderbook

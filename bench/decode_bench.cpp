@@ -36,7 +36,7 @@ bool run(const Loaded& loaded, std::size_t passes) {
   for (std::size_t pass = 0; pass < passes; ++pass) {
     for (const std::string& text : loaded.raw.updates) {
       const std::uint64_t start = now_ns();
-      const bool good = decoder.decode(text, update);
+      const bool good = static_cast<bool>(decoder.decode(text, update));
       samples.add(now_ns() - start);
       keep(good);
       keep(update);
@@ -47,7 +47,7 @@ bool run(const Loaded& loaded, std::size_t passes) {
   const std::uint64_t start = now_ns();
   for (std::size_t pass = 0; pass < passes; ++pass) {
     for (const std::string& text : loaded.raw.updates) {
-      const bool good = decoder.decode(text, update);
+      const bool good = static_cast<bool>(decoder.decode(text, update));
       keep(good);
       keep(update);
       bytes += text.size();

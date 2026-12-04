@@ -120,7 +120,7 @@ void pipeline(const Loaded& loaded, const Collector& todo, std::size_t passes) {
     for (const DepthUpdate* known : todo.updates) {
       const std::string& text = loaded.raw.updates[static_cast<std::size_t>(known - first)];
       const std::uint64_t start = now_ns();
-      const bool good = decoder.decode(text, update);
+      const bool good = static_cast<bool>(decoder.decode(text, update));
       const std::uint64_t middle = now_ns();
       if (good) book.apply(update);
       const std::uint64_t end = now_ns();

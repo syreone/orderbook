@@ -20,8 +20,8 @@ class SimdjsonDecoder final : public Decoder {
   SimdjsonDecoder(const SimdjsonDecoder&) = delete;
   SimdjsonDecoder& operator=(const SimdjsonDecoder&) = delete;
 
-  bool decode(std::string_view json, DepthSnapshot& out) const override;
-  bool decode(std::string_view json, DepthUpdate& out) const override;
+  DecodeResult decode(std::string_view json, DepthSnapshot& out) const override;
+  DecodeResult decode(std::string_view json, DepthUpdate& out) const override;
 
   // Which CPU instructions On-Demand was compiled for. It depends on the compiler flags.
   static std::string implementation();

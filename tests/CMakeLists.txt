@@ -16,6 +16,7 @@ add_executable(orderbook_tests
   decimal_test.cpp
   decoder_test.cpp
   ladder_test.cpp
+  live_test.cpp
   random_test.cpp
   replay_test.cpp
   sample_test.cpp

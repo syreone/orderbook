@@ -29,6 +29,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install OpenSSL headers (for the live client)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libssl-dev
+
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}
 
@@ -49,6 +52,9 @@ jobs:
 
       - name: clang-format
         run: git ls-files -z '*.cpp' '*.hpp' | xargs -0 clang-format-21 --dry-run --Werror
+
+      - name: Install OpenSSL headers (for the live client)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libssl-dev
 
       - name: Configure (writes compile_commands.json for clang-tidy)
         run: cmake --preset clang-release

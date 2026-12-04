@@ -83,12 +83,17 @@ std::optional<std::string> decode_recording(const Decoder& decoder, const RawRec
 }
 
 std::optional<std::string> read_symbol_spec(const std::filesystem::path& folder, SymbolSpec& out) {
-  const char* const error = "can't read the price and quantity steps from exchange_info.json";
   std::string text;
-  if (!read_file(folder / "exchange_info.json", text)) return error;
+  if (!read_file(folder / "exchange_info.json", text)) {
+    return "can't read the price and quantity steps from exchange_info.json";
+  }
+  return parse_symbol_spec(text, out);
+}
 
+std::optional<std::string> parse_symbol_spec(std::string_view exchange_info, SymbolSpec& out) {
+  const char* const error = "can't read the price and quantity steps from exchange_info.json";
   // Checked step by step, because nlohmann throws when a value has the wrong type.
-  const Json info = Json::parse(text, nullptr, false);
+  const Json info = Json::parse(exchange_info, nullptr, false);
   const Json::json_pointer path("/symbols/0/filters");
   if (!info.is_object() || !info.contains(path)) return error;
   const Json& filters = info.at(path);
@@ -98,6 +103,31 @@ std::optional<std::string> read_symbol_spec(const std::filesystem::path& folder,
     return error;
   }
   out = spec;
+  return std::nullopt;
+}
+
+std::optional<std::int64_t> parse_weight_per_minute(std::string_view exchange_info) {
+  const Json info = Json::parse(exchange_info, nullptr, false);
+  if (!info.is_object()) return std::nullopt;
+  const auto limits = info.find("rateLimits");
+  if (limits == info.end() || !limits->is_array()) return std::nullopt;
+  // rest-api.md, "General Info on Limits": "The /api/v3/exchangeInfo rateLimits array
+  // contains objects related to the exchange's RAW_REQUESTS, REQUEST_WEIGHT, and ORDERS
+  // rate limits."
+  for (const Json& limit : *limits) {
+    if (!limit.is_object()) continue;
+    const auto type = limit.find("rateLimitType");
+    const auto interval = limit.find("interval");
+    const auto number = limit.find("intervalNum");
+    const auto value = limit.find("limit");
+    if (type == limit.end() || interval == limit.end() || number == limit.end() ||
+        value == limit.end() || !value->is_number_integer()) {
+      continue;
+    }
+    if (*type == "REQUEST_WEIGHT" && *interval == "MINUTE" && *number == 1) {
+      return value->get<std::int64_t>();
+    }
+  }
   return std::nullopt;
 }
 

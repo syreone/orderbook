@@ -14,3 +14,6 @@ data/
 
 # Kept as raw.csv.gz.
 results/**/raw.csv
+
+# The asciinema recording of the live client shows real prices (decision 6).
+docs/live.cast

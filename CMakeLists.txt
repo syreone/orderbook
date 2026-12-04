@@ -11,6 +11,7 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 option(ORDERBOOK_BENCH "Build the benchmarks" OFF)
 option(ORDERBOOK_SANITIZE "Build with ASan and UBSan" OFF)
+option(ORDERBOOK_LIVE "Build the live client (needs OpenSSL)" ON)
 
 if(ORDERBOOK_SANITIZE)
   # Set globally so that GoogleTest is instrumented too. Mixing instrumented and
@@ -44,8 +45,24 @@ FetchContent_Declare(simdjson
 )
 FetchContent_MakeAvailable(nlohmann_json simdjson)
 
+if(ORDERBOOK_LIVE)
+  # The live client's WebSocket and HTTPS client (docs/decisions.md, decision 20).
+  set(USE_TLS ON CACHE BOOL "" FORCE)           # TLS through OpenSSL on Linux
+  set(USE_ZLIB OFF CACHE BOOL "" FORCE)         # Binance's stream needs no compression
+  set(IXWEBSOCKET_INSTALL OFF CACHE BOOL "" FORCE)
+  FetchContent_Declare(ixwebsocket
+    URL https://github.com/machinezone/IXWebSocket/archive/refs/tags/v13.0.0.tar.gz
+    # Computed from our own download, like the two above.
+    URL_HASH SHA256=39620f5b7f85f806e8189cffde9c3ffbb37f8374fccf57d3e5aaced929690ea3
+    DOWNLOAD_EXTRACT_TIMESTAMP ON
+    SYSTEM
+  )
+  FetchContent_MakeAvailable(ixwebsocket)
+endif()
+
 add_library(orderbook
-  src/decimal.cpp src/json_decoder.cpp src/recording.cpp src/simdjson_decoder.cpp)
+  src/decimal.cpp src/decoder.cpp src/json_decoder.cpp src/recording.cpp
+  src/simdjson_decoder.cpp)
 target_include_directories(orderbook PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(orderbook PRIVATE
   orderbook_warnings nlohmann_json::nlohmann_json simdjson::simdjson)
@@ -54,6 +71,14 @@ foreach(tool replay measure)
   add_executable(${tool} tools/${tool}.cpp)
   target_link_libraries(${tool} PRIVATE orderbook orderbook_warnings)
 endforeach()
+
+# The sync logic has no network code, so the tests build it without IXWebSocket.
+if(ORDERBOOK_LIVE)
+  add_library(orderbook_live src/live/ix_transport.cpp)
+  target_link_libraries(orderbook_live PUBLIC orderbook PRIVATE orderbook_warnings ixwebsocket)
+  add_executable(live tools/live.cpp)
+  target_link_libraries(live PRIVATE orderbook orderbook_live orderbook_warnings)
+endif()
 
 include(CTest)
 if(BUILD_TESTING)

@@ -452,3 +452,104 @@ Decode + apply is timed as one interval with 3 clock reads.
 - **The separate runs agree:** decoding 6.2 µs (decision 18) and applying 1.5 µs (10.3 ns times 144.5 changes per
   message, decision 17), both means on BTCUSDT.
 - **So the next thing to optimise is decoding, not the book.**
+
+## 20. IXWebSocket for the live connection
+
+- **Options:** IXWebSocket 13.0.0; Boost.Beast; libwebsockets; writing the WebSocket protocol ourselves.
+- **Numbers:** none. Latency on the network side is not what we measure (decision 22).
+- **Choice:** [IXWebSocket 13.0.0](https://github.com/machinezone/IXWebSocket/releases/tag/v13.0.0), pinned with a
+  hash in `CMakeLists.txt`. TLS through OpenSSL from the system (`libssl-dev`), zlib off. Its `HttpClient`
+  fetches the snapshots, so there is one library for both.
+- **Reason:** small, one CMake target, WebSocket and HTTPS in one, and it answers the server's pings by itself.
+  Beast would need Boost and our own TLS and HTTP plumbing, which is more code to explain for a bonus.
+- **Settings that matter:**
+  - Automatic reconnection is **off** (`disableAutomaticReconnection`). After any new connection the book
+    must be resynced, so reconnecting is our logic (decision 22).
+  - Certificates and the host name are checked: `SocketTLSOptions` defaults to `caFile = "SYSTEM"` and
+    `disable_hostname_validation = false`, and we don't change them.
+- **Why 13.0.0 and not 12.1.0:** it is two weeks old at the time of writing, but its release notes fix bugs a
+  reconnect loop hits: `stop()` could block forever (#609), a concurrent close could reopen the connection
+  (#632), and state from the old connection could leak into the next (#610/#611).
+- **Risks:** the README says the maintainer has little time for it now. The callback runs on the library's
+  own thread, which decides our threading model (decision 21).
+
+## 21. One thread writes the book
+
+- **Options:** one writer and no locks; a mutex around the book; a queue from the socket thread to a book thread.
+- **Choice:** one writer. IXWebSocket calls our callback on its socket thread, one frame at a time. Only
+  that callback touches the decoder, the `Sequencer`, the buffer and the book. The main thread connects,
+  reconnects, fetches snapshots and prints, and never touches the book.
+- **How the two threads talk:** only atomics, no locks.
+  - From the callback to the main thread: "I need a snapshot", "reconnect, because ...", the phase, the
+    time of the last frame, the counters, the best prices and the latency histogram.
+  - From the main thread to the callback: one snapshot slot. The main thread fills the string while the
+    flag is false, then sets it with release. The callback reads it after seeing true with acquire, and
+    sets it back to false when done. So the string is never used by both at once.
+  - Counters use a plain atomic store of the old value plus one, not `fetch_add`: there is one writer, and
+    a store needs no locked instruction.
+- **Why not fetch the snapshot inside the callback:** a 5000-level snapshot takes one to a few seconds. In the
+  callback it would stop the socket from being read for that long.
+- **Why not reconnect inside the callback:** IXWebSocket's docs say not to call `stop()` from a callback.
+- **When the snapshot is picked up:** at the start of every callback, pings included. On a quiet pair the
+  server's ping every 20 s is enough to apply it.
+- **Cost:** the main thread is blocked while it fetches a snapshot (one to a few seconds), so the status line
+  and the watchdog check pause for that long. A third thread for fetching would avoid that, but it is not
+  needed for one pair. Listed under the README's limitations.
+- **Two timings:** update latency runs from the callback (or from the end of a snapshot load in the same
+  callback) to after the apply. Snapshot apply time, kept in its own histogram, runs from taking the snapshot
+  out of the slot to synced: decoding it, loading it and applying the buffered updates. So a snapshot load
+  never shows up as an update's latency.
+- **Checked with ThreadSanitizer:** no reports in a 60-second live run on BTCUSDT that had one forced gap
+  (message 150, at about 19 s) and one forced reconnect (at 30 s). So the first sync, a resync through the
+  slot on the same connection, and a reconnect with a full resync all ran under TSan. Summary of that run:
+  572 messages, gaps 1, resyncs 2, reconnects 1, data errors 0, exit 0. Its latencies are TSan's, not
+  ours. 60 seconds is a sample, not a proof: TSan only sees the interleavings that happened.
+
+```bash
+cmake -S . -B build/tsan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=clang++ \
+  -DCMAKE_CXX_FLAGS=-fsanitize=thread -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=thread -DBUILD_TESTING=OFF
+cmake --build build/tsan --target live
+build/tsan/live BTCUSDT --duration 60 --drop-message 150 --force-reconnect-after 30
+```
+
+- **Display only:** the best bid and ask are four separate atomics. A reader can see a bid from one update and
+  an ask from the next.
+
+## 22. What the live client does when something fails
+
+Binance's steps from web-socket-streams.md, "How to manage a local order book correctly", run unchanged in
+the `Sequencer` (decision 9). Around them:
+
+| What happens | What the client does | Why |
+|---|---|---|
+| A gap: `U` is above the book's id + 1 | Keeps the connection. The update that shows the gap starts a new buffer, and a new snapshot is fetched. | Binance: "restart the process from the beginning". The connection itself is fine. |
+| A gap inside the buffer, found after the snapshot | The same, starting from that update. | |
+| A snapshot older than the first buffered update | Fetches again. | Step 4: "go back to step 3". |
+| The connection closes, fails, or can't connect | Reconnects after a backoff, then syncs from scratch. | Updates were lost while away. |
+| No frame at all for 50 s, pings included | Reconnects the same way. | The server pings every 20 s. A quiet pair can go much longer without a depth update, so only frames count. |
+| `serverShutdown` | Reconnects at once, no backoff. | "Please establish a new connection as soon as possible" ("Server Shutdown"). |
+| 23 h 30 min on one connection | Reconnects at once, no backoff. | "A single connection ... is only valid for 24 hours". |
+| More than 10,000 buffered updates | Reconnects. | A snapshot that never comes must not use up memory. |
+| The snapshot request fails, or returns a bad body | Retries with backoff and keeps buffering. | |
+| HTTP 429 or 418 | Waits for `Retry-After`, or 60 s without it. | "HTTP Return Codes": 418 means the IP was banned for ignoring 429s. |
+| A number error (`TooManyDecimals`, `NotAMultiple`, `Overflow`) in an update or a snapshot | **Stops that pair** with the error. No retry. | A new snapshot would bring the same number (decision 10), so it would loop. |
+| A malformed update, or invalid `U`/`u` | Stops the pair the same way. | It means the format changed. Resyncing can't fix that either. |
+| Another event type | Counted and ignored. | |
+
+- **Backoff:** the n-th wait in a row is between d/2 and d, where d = min(30 s, 250 ms × 2^n). The random half
+  spreads out clients that failed together. The count resets once the book is synced again. Binance allows
+  300 connections per 5 minutes per IP, far above this.
+- **Snapshot rate:** a snapshot of 5000 levels costs weight 250. The limit is read from `exchangeInfo`
+  (`REQUEST_WEIGHT`, per minute: 6,000 when we ran it). Snapshots may use half of it, so the client waits at
+  least 5 s between two of them. That leaves room for anything else on the same IP.
+- **Ping and pong:** IXWebSocket answers every ping with a pong. We send no pings.
+- **Tests:** `tests/live_test.cpp` replays the made-up sample through a fake transport and a fake clock, and
+  injects each fault above. CI never connects to Binance.
+- **Live against the benchmark (README, "Live client"):** compared p50 to p50.
+  - Pinned to core 4 with the governor at `performance`, the live update p50 on BTCUSDT was 7.7 µs. The
+    benchmark's decode + apply p50 is 6.01 µs (decision 19), so live is about 1.7 µs (28%) slower. The p99
+    is 27.9 against 25.4 µs.
+  - The remainder is plausibly cold caches, because messages come 100 ms apart, plus the sequence check
+    and publishing the best prices. This is one 3-minute sample, and cache misses were not counted, so it
+    is not proven.
+  - With the governor at `powersave` the p50 was 35.7 µs pinned and 46.2 µs not pinned.
