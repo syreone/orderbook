@@ -233,10 +233,6 @@ How it works, in [docs/decisions.md](docs/decisions.md):
 
 Every choice with its options, numbers and commands is in [docs/decisions.md](docs/decisions.md).
 
-## Assumptions
-
-TODO
-
 ## Limitations
 
 - A quantity finer than a thousandth of the pair's step, or a price that is not a whole tick, is
@@ -278,3 +274,8 @@ TODO
 ## Time spent
 
 03.12.2026 ~5 hours
+04.12.2026 ~3 hours
+05.12.2026 ~3 hours
+06.12.2026 ~5 hours 
+
+16 hours in total, most spent on reading and understanding the code.
