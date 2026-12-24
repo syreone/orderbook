@@ -5,6 +5,9 @@ apostolovluka@gmail.com
 
 A C++20 order book for the Binance spot diff-depth stream.
 
+Built for Raven Trading's software engineering challenge (December 2026), where it received the
+[Award for Exceptional Engineering](awards/raven-sw-2026-12/).
+
 > Status: four books behind one interface, compared with benchmarks, and a live client for Binance.
 
 ## Build and test
