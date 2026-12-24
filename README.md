@@ -3,6 +3,8 @@ apostolovluka@gmail.com
 
 # Raven order book
 
+[![Raven Trading | Award for Exceptional Engineering | Software Engineering Challenge | December 2026](awards/raven-sw-2026-12/badges/raven-sw-2026-12-github.png)](awards/raven-sw-2026-12/)
+
 A C++20 order book for the Binance spot diff-depth stream.
 
 Built for Raven Trading's software engineering challenge (December 2026), where it received the
