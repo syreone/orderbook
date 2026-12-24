@@ -1,9 +1,8 @@
-Luka Apostolov
-apostolovluka@gmail.com
-
 # Raven order book
 
 [![Raven Trading | Award for Exceptional Engineering | Software Engineering Challenge | December 2026](awards/raven-sw-2026-12/badges/raven-sw-2026-12-github.png)](awards/raven-sw-2026-12/)
+
+By Luka Apostolov · apostolovluka@gmail.com
 
 A C++20 order book for the Binance spot diff-depth stream.
 
