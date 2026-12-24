@@ -1,6 +1,6 @@
 date: 2026-12-03 19:10 UTC
 command: python3 bench/run_all.py data/20261203T121213Z --only pipeline --out results/pipeline
-commit: f847e1e
+commit: development version, just after window 18 and simdjson became the defaults
 uncommitted files: none
 kernel: Linux 7.0.0-43-generic
 compiler: g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0

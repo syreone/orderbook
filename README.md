@@ -158,7 +158,7 @@ The connection stays up, a new snapshot is fetched, and at 94 s the book is sync
 `reconnects 0`). The lines for 91 and 92 s are missing because the snapshot fetch blocks the thread that
 prints (see Limitations).
 
-**Longer runs, earlier build** (commit 51db62c plus the first version of this branch, gcc-release,
+**Longer runs, earlier build** (commit 2e2e310 plus the first version of this branch, gcc-release,
 i7-13620H, governor `powersave`, not pinned, home internet). In that build an update's latency also included
 a snapshot load done in the same callback. So the max here is a snapshot load (about 3 ms), but p50 and p99
 are update times. Raw output in `data/live/` (git ignores it):

@@ -255,8 +255,8 @@ python3 bench/run_all.py data/20261203T121213Z
 ```
 
 - **Results:** [results/](../results). `summary.csv` has the median, lowest and highest of 5 rounds. "[low-high]" below
-  means the lowest and highest round. `machine.txt` has the machine, flags and commit (dce3f83). The raw values
-  are in `raw.csv.gz`.
+  means the lowest and highest round. `machine.txt` has the machine and flags. The run used the
+  code from just before window 18 and simdjson became the defaults. The raw values are in `raw.csv.gz`.
 - **Machine:** Intel i7-13620H laptop, CPUs 0-11 are fast cores, GCC 15.2.0, `-O3 -DNDEBUG`, governor
   `performance`. Runs are pinned to CPU 4. Its sibling, CPU 5, was kept free but could not be blocked.
 - **Order:** all runs of a round are shuffled with a fixed seed, so a slowdown does not always hit the same book.
@@ -382,7 +382,7 @@ Window 14 was not timed.
   2,501 bytes per level. Window 13 takes 0.16 MB.
 - **Why bigger is faster:** the levels outside the window are in a sorted vector, and fewer of them have to move. In one profile
   per book, 42% of the samples were in memmove with window 16 and 12% with window 18. These shares include loading and decoding the
-  recording. (Commit 8b10aae, or the same name in today's benchmarks:
+  recording. (Run with the first version of the benchmarks. The same name works in today's:
   `taskset -c 4 perf record -e cpu_core/cycles/u build/gcc-release/bench/replay_bench data/20261203T121213Z/BTCUSDT ladder throughput 30`,
   then `perf report`, and the same with `ladder18`.)
 - **The cache argument against it:** each fast core here has 1.25 MiB of L2 (`lscpu -C`, also in
@@ -431,8 +431,8 @@ GLIBC_TUNABLES=glibc.malloc.mmap_threshold=1073741824:glibc.malloc.trim_threshol
 ## 19. Finding: decoding now costs more than the book
 
 Full path with the defaults (simdjson, then ladder window 18), time per message. The decode and apply columns are parts of
-the same runs. Median of 5 rounds, governor `performance`, commit f847e1e. There was no heat throttling: 0 events in all
-10 runs.
+the same runs. Median of 5 rounds, governor `performance`, run just after these defaults were set. There was
+no heat throttling: 0 events in all 10 runs.
 
 ```bash
 python3 bench/run_all.py data/20261203T121213Z --only pipeline --out results/pipeline
